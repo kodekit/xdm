@@ -1,0 +1,75 @@
+// The connection to the XDM app, by way of the small program Chrome starts for us (xdm-host).
+// It is opened when something is needed, which also starts the app, and closed again when idle.
+
+const HOST = 'com.kodekit.xdm';
+const IDLE = 60_000;
+
+export class AppError extends Error {
+  constructor(kind, message) { super(message); this.kind = kind; }
+}
+
+let port = null, nextId = 1, idleTimer = 0;
+const waiting = new Map();
+
+/** Sends a request to the app and resolves with its answer. Rejects with an AppError. */
+export function ask(type, fields = {}, timeout = 90_000) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => settle(id, null, new AppError('timeout', 'XDM did not answer.')), timeout);
+    waiting.set(id, { resolve, reject, timer });
+    clearTimeout(idleTimer);
+    try {
+      connect().postMessage({ id, type, ...fields });
+    } catch (error) {
+      settle(id, null, new AppError('closed', String(error?.message ?? error)));
+    }
+  });
+}
+
+function connect() {
+  if (port) return port;
+  const mine = port = chrome.runtime.connectNative(HOST);
+  mine.onMessage.addListener(message => {
+    const error = message.ok ? null : new AppError(message.error?.kind ?? 'invalid', message.error?.message ?? 'Something went wrong.');
+    if (message.id) settle(message.id, message, error); else settleAll(error ?? new AppError('closed', 'XDM closed the connection.'));
+  });
+  mine.onDisconnect.addListener(() => {
+    const reason = chrome.runtime.lastError?.message ?? '';
+    if (port === mine) port = null;
+    settleAll(/not found|forbidden/i.test(reason)
+      ? new AppError('missing', 'The XDM app was not found. Install it and open it once.')
+      : new AppError('closed', 'The connection to XDM was closed.'));
+  });
+  return mine;
+}
+
+function settle(id, message, error) {
+  const request = waiting.get(id);
+  if (!request) return;
+  waiting.delete(id);
+  clearTimeout(request.timer);
+  if (error) request.reject(error); else request.resolve(message);
+  if (!waiting.size) idleTimer = setTimeout(() => { port?.disconnect(); port = null; }, IDLE);
+}
+
+function settleAll(error) { for (const id of [...waiting.keys()]) settle(id, null, error); }
+
+/** The cookies the browser would send to `url`. The app only uses them if a site insists on a sign-in. */
+export async function cookiesFor(...urls) {
+  const found = new Map();
+  for (const url of urls) {
+    if (!/^https?:/.test(url ?? '')) continue;
+    for (const c of await chrome.cookies.getAll({ url }).catch(() => [])) {
+      found.set(`${c.domain}|${c.path}|${c.name}`, {
+        name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, hostOnly: c.hostOnly, expires: c.expirationDate,
+      });
+    }
+  }
+  return [...found.values()];
+}
+
+export function headersFor(page) {
+  const headers = { 'User-Agent': navigator.userAgent };
+  if (/^https?:/.test(page ?? '')) headers.Referer = page;
+  return headers;
+}

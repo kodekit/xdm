@@ -1,0 +1,182 @@
+// Puts a download button on videos while the pointer is over them, and for a moment when one starts to play.
+(() => {
+  const MARGIN = 10, WIDTH = 330;
+  const { make } = XDMMenu;
+  let settings = { button: true, excluded: [] };
+  let ui = null, video = null, menu = null, hideTimer = 0, follow = 0, lastMove = 0;
+
+  // An embedded player follows the choice made for the page around it.
+  const site = new URL([...location.ancestorOrigins].at(-1) ?? location.origin.replace('null', 'https://unknown')).hostname;
+  const isOff = () => !settings.button || settings.excluded.includes(site) || !chrome.runtime?.id;
+  chrome.storage.local.get(settings).then(stored => { settings = stored; });
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    for (const key of ['button', 'excluded']) if (changes[key]) settings[key] = changes[key].newValue ?? { button: true, excluded: [] }[key];
+    if (isOff()) hide();
+  });
+
+  // Playlists the script in the page came across
+
+  document.addEventListener('xdm-playlist', event => {
+    try {
+      const { url, children } = JSON.parse(event.detail);
+      if (typeof url !== 'string' || XDMSites.isKnown(location.href)) return;
+      chrome.runtime.sendMessage({ type: 'playlist', url, children: Array.isArray(children) ? children.filter(c => typeof c === 'string').slice(0, 100) : undefined }).catch(() => {});
+    } catch {}
+  });
+
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message.type === 'text') {
+      const answered = event => {
+        const { url, inline } = JSON.parse(event.detail);
+        if (url !== message.url) return;
+        document.removeEventListener('xdm-playlist-answer', answered);
+        reply(inline);
+      };
+      document.addEventListener('xdm-playlist-answer', answered);
+      document.dispatchEvent(new CustomEvent('xdm-playlist-text', { detail: message.url }));
+    }
+    if (message.type === 'video') reply(describe(mainVideo()));
+  });
+
+  // Finding videos
+
+  const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+  const isMedia = v => (v.currentSrc || v.src || v.srcObject) && !(v.srcObject instanceof MediaStream);
+  const isLarge = r => r.width >= 200 && r.height >= 110;
+
+  function videoAt(x, y, path) {
+    const roots = [document, ...path.filter(node => node instanceof ShadowRoot)];
+    const hit = roots.flatMap(root => [...root.querySelectorAll('video')]).filter(v => {
+      const r = v.getBoundingClientRect();
+      return isLarge(r) && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom && isMedia(v) && v.checkVisibility();
+    });
+    return hit.sort((a, b) => a.paused - b.paused || area(a) - area(b))[0] ?? null;
+  }
+
+  const mainVideo = () => [...document.querySelectorAll('video')].filter(isMedia).sort((a, b) => a.paused - b.paused || area(b) - area(a))[0] ?? null;
+
+  function describe(v) {
+    const link = XDMSites.link(v, location.href);
+    if (!v) return { link: null, hasVideo: false, addresses: [] };
+    const addresses = [v.currentSrc, ...[...v.querySelectorAll('source')].map(s => s.src)].filter(a => /^https?:/.test(a));
+    return {
+      link, hasVideo: true, addresses: [...new Set(addresses)], isProtected: !!v.mediaKeys,
+      duration: Number.isFinite(v.duration) ? v.duration : null, height: Math.min(v.videoWidth, v.videoHeight) || null,
+    };
+  }
+
+  // The button
+
+  function build() {
+    const host = document.createElement('xdm-button');
+    host.style.cssText = 'all: initial !important; color-scheme: light dark !important; position: fixed !important; z-index: 2147483647 !important; display: none !important;';
+    const root = host.attachShadow({ mode: 'closed' });
+    XDMMenu.styleFor(root, `
+      .pill { display: flex; align-items: center; gap: 7px; margin-left: auto; padding: 6px 11px 6px 9px; border: 0; border-radius: 8px; cursor: pointer;
+        background: rgb(22 24 29 / .88); color: #fff; font: 600 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; box-shadow: 0 1px 6px rgb(0 0 0 / .35); }
+      .pill:hover, .pill:focus-visible { background: #2f6fed; outline: none; }
+      .pill svg { width: 15px; height: 15px; flex: none; }
+      .panel { width: ${WIDTH}px; margin-top: 6px; max-height: var(--room, 400px); overflow-y: auto; overscroll-behavior: contain; border-radius: 10px; padding-bottom: 4px;
+        background: light-dark(#fff, #242427); box-shadow: 0 6px 24px rgb(0 0 0 / .4); }`);
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    path.setAttribute('d', 'M8 1.5v8.2M4.4 6.4 8 10l3.6-3.6M2 13.5h12');
+    path.setAttribute('style', 'fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round');
+    svg.append(path);
+    const label = make('span', '', 'Download'), pill = make('button', 'pill', svg, label), panel = make('div', 'panel');
+    pill.type = 'button';
+    pill.setAttribute('aria-haspopup', 'menu');
+    pill.addEventListener('click', () => menu ? closeMenu() : openMenu());
+    root.append(pill);
+    // The page must not take a click on the button for a click on the video.
+    for (const type of ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'wheel', 'keydown', 'keyup', 'keypress']) {
+      host.addEventListener(type, event => { event.stopPropagation(); if (type === 'keydown' && event.key === 'Escape') closeMenu(); }, { passive: true });
+    }
+    host.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    host.addEventListener('pointerleave', () => hideSoon());
+    return { host, root, pill, label, panel };
+  }
+
+  /** Page rules must not reach the button, which takes `all: initial`, and that only gives way to the same rank. */
+  const style = (name, value) => ui.host.style.setProperty(name, value, 'important');
+
+  function show(target, duration) {
+    if (menu || isOff() || document.fullscreenElement) return;
+    ui ??= build();
+    if (!ui.host.isConnected) document.documentElement.append(ui.host);
+    if (video !== target) ui.label.textContent = 'Download';
+    video = target;
+    style('display', 'block');
+    place();
+    follow ||= setInterval(place, 250);
+    if (duration) hideSoon(duration); else clearTimeout(hideTimer);
+  }
+
+  function place() {
+    if (!video?.isConnected || document.fullscreenElement) return hide();
+    const r = video.getBoundingClientRect(), width = document.documentElement.clientWidth;
+    const top = Math.max(r.top, 0) + MARGIN, right = Math.min(r.right, width) - MARGIN;
+    if (r.bottom - top < 40 || right < 60 || top > innerHeight - 30) return menu ? undefined : hide();
+    const size = menu ? WIDTH : ui.pill.offsetWidth;
+    style('left', `${Math.max(4, right - size)}px`);
+    style('top', `${top}px`);
+    if (menu) ui.panel.style.setProperty('--room', `${Math.max(140, innerHeight - top - ui.pill.offsetHeight - 20)}px`);
+  }
+
+  function hideSoon(delay = 700) {
+    clearTimeout(hideTimer);
+    if (!menu) hideTimer = setTimeout(hide, delay);
+  }
+
+  function hide() {
+    clearTimeout(hideTimer);
+    clearInterval(follow);
+    follow = 0;
+    closeMenu();
+    video = null;
+    if (ui) style('display', 'none');
+  }
+
+  function openMenu() {
+    const query = describe(video);
+    ui.pill.setAttribute('aria-expanded', 'true');
+    if (query.isProtected) {
+      menu = { element: make('div', 'menu', make('div', 'note', 'This video is protected (DRM) and cannot be downloaded.')), close() {} };
+    } else {
+      menu = new XDMMenu(query, {
+        onResize: () => place(),
+        onAdded: () => { ui.label.textContent = 'Added ✓'; setTimeout(() => { closeMenu(); hideSoon(1500); }, 900); },
+      });
+    }
+    ui.panel.replaceChildren(menu.element);
+    ui.root.append(ui.panel);
+    place();
+  }
+
+  function closeMenu() {
+    if (!menu) return;
+    menu.close();
+    menu = null;
+    ui.panel.remove();
+    ui.pill.setAttribute('aria-expanded', 'false');
+    if (video) { place(); hideSoon(1500); }
+  }
+
+  addEventListener('pointermove', event => {
+    if (event.timeStamp - lastMove < 120) return;
+    lastMove = event.timeStamp;
+    if (event.composedPath().includes(ui?.host)) return;
+    const found = videoAt(event.clientX, event.clientY, event.composedPath());
+    if (found) show(found); else if (video) hideSoon();
+  }, { capture: true, passive: true });
+
+  document.addEventListener('play', event => {
+    const target = event.target;
+    if (target instanceof HTMLVideoElement && isLarge(target.getBoundingClientRect()) && isMedia(target) && !target.loop && !(target.autoplay && target.muted)) show(target, 4000);
+  }, true);
+
+  addEventListener('pointerdown', event => { if (menu && !event.composedPath().includes(ui.host)) closeMenu(); }, { capture: true, passive: true });
+  addEventListener('scroll', () => { if (video) place(); }, { capture: true, passive: true });
+  document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) hide(); });
+})();

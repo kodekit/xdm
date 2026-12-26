@@ -35,7 +35,7 @@ final class BridgeTests: XCTestCase {
         let reply = try ask(BridgeRequest(.hello, id: 7))
         XCTAssertEqual(reply.id, 7)
         XCTAssertTrue(reply.ok)
-        XCTAssertEqual(reply.options, .init(takesOverDownloads: true, minimumTakeover: 1_000_000, usesBrowserSession: true))
+        XCTAssertNotNil(reply.version)
     }
 
     func testOnlyOneAppListens() throws {

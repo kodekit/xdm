@@ -1,0 +1,371 @@
+// Drives a real browser with the extension, xdm-host and the download engine, the way a person would:
+// move the pointer onto a video, click the button, pick a quality, and look at the file that arrives.
+//
+//   node Tests/e2e/run.js [name of a test, or a part such as 1/3]
+//
+// XDM_BIN        folder with the built `xdm` and `xdm-host` (default .build/debug)
+// XDM_BROWSER    path of a Chromium or Chrome for Testing (default: Playwright's own)
+// XDM_APP=1      an app is already running with this XDM_HOME; do not start `xdm serve`
+// SHOTS          folder for screenshots
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
+const { spawn, execFileSync } = require('child_process');
+const assert = require('assert/strict');
+const { root, ID, sleep, until, launch, ask: askApp, inspect, middle, find, rows, click, openMenu } = require('./browser.js');
+
+const media = path.join(root, 'Tests/XDMCoreTests/Fixtures/media');
+const bin = path.resolve(process.env.XDM_BIN ?? path.join(root, '.build/debug'));
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'xdm-e2e-')), home = process.env.XDM_HOME ?? path.join(work, 'home');
+const downloads = path.join(work, 'downloads'), profile = path.join(work, 'profile'), shots = process.env.SHOTS;
+const ffmpeg = process.env.XDM_FFMPEG ?? path.join(root, 'vendor/ffmpeg/ffmpeg');
+const ask = request => askApp(home, request);
+
+// A web site with the kinds of pages people meet
+
+const big = Buffer.alloc(3_000_000, 'xdm '), used = new Set(), seen = [];
+let base = '';
+const page = (title, body, script = '') => `<!doctype html><title>(3) ${title}</title><body style="margin:0;background:#556">
+  <div style="height:40px"></div>${body}<script>${script}</script>`;
+const video = (attributes = '') => `<video ${attributes} width="640" height="360" style="display:block;background:#000" muted></video>`;
+const fromMemory = `fetch('/media/clip.mp4').then(r => r.blob()).then(b => { document.querySelector('video').src = URL.createObjectURL(b); });`;
+const variants = [[1920, 1080, 5e6], [1280, 720, 2.5e6], [640, 360, 8e5]];
+const master = prefix => ['#EXTM3U', `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",DEFAULT=YES,URI="${prefix}sound/index.m3u8"`,
+  ...variants.flatMap(([w, h, b]) => [`#EXT-X-STREAM-INF:BANDWIDTH=${b},RESOLUTION=${w}x${h},CODECS="avc1.4d400b,mp4a.40.2",AUDIO="a"`, `${prefix}picture/index.m3u8?${h}`]), ''].join('\n');
+
+const routes = {
+  '/hls': () => page('A lesson', video(), `${fromMemory} fetch('/media/fmp4/all.m3u8').then(r => r.text()); fetch('/media/fmp4/picture/index.m3u8?720').then(r => r.text());`),
+  '/hidden': () => page('Hidden', video(), `${fromMemory} const x = new XMLHttpRequest(); x.open('GET', '/api/play?id=1'); x.responseType = 'arraybuffer'; x.send();`),
+  '/built': () => page('Built', video(), `${fromMemory} URL.createObjectURL(new Blob([${JSON.stringify(master('/media/fmp4/'))}]));`),
+  '/direct': () => page('Direct', video('src="/media/clip.mp4" controls')),
+  '/strict': () => page('Strict', video('src="/media/clip.mp4"')),
+  '/frame': () => page('Frame', '<iframe src="/direct" width="700" height="420" style="border:0"></iframe>'),
+  '/nothing': () => page('Nothing', '<p>Text</p>'),
+  '/files': () => page('Files', '<a id="ok" href="/get/big.zip">a</a> <a id="once" href="/once/big.zip">b</a> <a id="small" href="/get/small.zip">c</a>'),
+};
+const server = http.createServer((req, res) => {
+  const { pathname } = new URL(req.url, 'http://x');
+  seen.push({ path: pathname, headers: req.headers });
+  const send = (body, type, more = {}) => {
+    body = Buffer.from(body);
+    more['Access-Control-Allow-Origin'] = '*';
+    const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
+    if (range && +range[1] < body.length) {
+      const end = Math.min(range[2] ? +range[2] : body.length - 1, body.length - 1);
+      res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${range[1]}-${end}/${body.length}`, 'Content-Length': end - range[1] + 1, ...more });
+      return res.end(body.subarray(+range[1], end + 1));
+    }
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Accept-Ranges': 'bytes', ...more });
+    res.end(body);
+  };
+  if (pathname === '/strict') return send(routes[pathname](), 'text/html', { 'Content-Security-Policy': "default-src 'self'; style-src 'none'; require-trusted-types-for 'script'" });
+  if (routes[pathname]) return send(routes[pathname](), 'text/html', { 'Set-Cookie': 'session=from-browser; Path=/' });
+  if (pathname === '/media/fmp4/all.m3u8') return send(master(''), 'application/vnd.apple.mpegurl');
+  if (pathname === '/api/play') { // works once, and says nothing about what it is
+    if (used.has(pathname)) { res.writeHead(403); return res.end(); }
+    used.add(pathname);
+    return send(master('/media/fmp4/'), 'text/plain');
+  }
+  if (pathname === '/get/big.zip') return send(big, 'application/zip', { 'Content-Disposition': 'attachment; filename="big file.zip"' });
+  if (pathname === '/get/small.zip') return send(big.subarray(0, 5000), 'application/zip', { 'Content-Disposition': 'attachment' });
+  if (pathname === '/once/big.zip') {
+    if (used.has(pathname)) return send('<html>This link was already used', 'text/html');
+    used.add(pathname);
+    return send(big, 'application/zip', { 'Content-Disposition': 'attachment; filename="once.zip"' });
+  }
+  const file = path.join(media, path.normalize(pathname).replace('/media/', '/'));
+  const type = { '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.m4s': 'video/iso.segment', '.ts': 'video/mp2t' }[path.extname(file)];
+  if (type && fs.existsSync(file)) return send(fs.readFileSync(file), type);
+  res.writeHead(404);
+  res.end();
+});
+
+// What yt-dlp would say about a page of a video site
+
+function fakeYTDLP() {
+  const file = path.join(work, 'yt-dlp');
+  fs.writeFileSync(file, `#!/bin/sh
+for a in "$@"; do last="$a"; done
+echo "$last" >> '${work}/looked-up'
+case "$last" in *QUICK*) sleep 2;; esac
+case "$last" in *broken*) echo 'ERROR: [x] 1: Unable to extract data' >&2; exit 1;; esac
+case "$last" in *private*) echo 'ERROR: [x] 1: This video is private. Sign in to see it' >&2; exit 1;; esac
+sed "s|LINK|$last|" '${work}/answer.json'
+`, { mode: 0o755 });
+  const f = (id, w, h, more) => ({ format_id: id, ext: 'mp4', protocol: 'https', url: `${base}/media/video.mp4`, vcodec: 'avc1.640028', acodec: 'none', width: w, height: h, filesize: 12_300_000 * h / 720, fps: 30, ...more });
+  fs.writeFileSync(path.join(work, 'answer.json'), JSON.stringify({
+    title: 'Video of the page', webpage_url: 'LINK', duration: 6,
+    formats: [{ ...f('140', null, null), ext: 'm4a', url: `${base}/media/audio.m4a`, vcodec: 'none', acodec: 'mp4a.40.2', tbr: 128, filesize: 1_234_000 },
+      f('134', 640, 360), f('136', 1280, 720), f('299', 1920, 1080, { fps: 60 }), f('303', 1920, 1080, { fps: 60, vcodec: 'vp9', ext: 'webm' })],
+  }));
+  return file;
+}
+const lookedUp = () => fs.existsSync(path.join(work, 'looked-up')) ? fs.readFileSync(path.join(work, 'looked-up'), 'utf8').trim().split('\n') : [];
+
+const shot = (page, name) => shots && page.screenshot({ path: path.join(shots, name + '.png') });
+
+const arrived = name => until(`file ${name}`, () => { const f = path.join(downloads, name); return fs.existsSync(f) && f; }, 8000);
+function probe(file) {
+  let log = '';
+  try { execFileSync(ffmpeg, ['-hide_banner', '-nostdin', '-i', file], { stdio: 'pipe' }); } catch (e) { log = String(e.stderr); }
+  return log;
+}
+
+const tests = {
+  async 'stream with several qualities'(open) {
+    const p = await open('/hls');
+    await openMenu(p);
+    await find(p, 'row', '1080p');
+    assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]), ['1080p', '720p', '360p', 'M4A', 'MP3', 'Search'], 'the single version is not listed again');
+    await find(p, 'title', 'A lesson');
+    await shot(p, 'menu-stream');
+    await click(p, await find(p, 'row', '720p'));
+    await find(p, 'row', 'Added to XDM');
+    const file = await arrived('A lesson.mp4'), log = probe(file);
+    assert.match(log, /Video: h264/);
+    assert.match(log, /Audio: aac/);
+    await until('the menu closes', async () => !(await inspect(p)).some(e => e.class === 'panel'));
+    const request = seen.findLast(r => r.path.endsWith('/picture/1.m4s'));
+    assert.match(request.headers.referer, /\/hls$/, 'requests look like the page made them');
+    assert.match(request.headers.cookie ?? '', /from-browser/);
+  },
+  async 'playlist that is hidden and works once'(open) {
+    const p = await open('/hidden');
+    await openMenu(p);
+    await click(p, await find(p, 'row', '360p'));
+    await find(p, 'row', 'Added to XDM');
+    await arrived('Hidden.mp4');
+  },
+  async 'playlist put together by the page'(open) {
+    const p = await open('/built');
+    await openMenu(p);
+    await click(p, await find(p, 'row', 'MP3'));
+    await arrived('Built.mp3');
+  },
+  async 'plain video file'(open) {
+    const p = await open('/direct');
+    await openMenu(p);
+    const row = await find(p, 'row', '90p MP4');
+    assert.match(row.text, /KB/);
+    await click(p, row);
+    await find(p, 'row', 'Added to XDM');
+    const file = await arrived('Direct.mp4');
+    assert.deepEqual(fs.readFileSync(file), fs.readFileSync(path.join(media, 'clip.mp4')));
+  },
+  async 'page with strict security rules'(open) {
+    const p = await open('/strict');
+    await openMenu(p);
+    await find(p, 'row', '90p MP4');
+    assert.deepEqual(p.errors, []);
+  },
+  async 'video in an embedded frame'(open) {
+    const p = await open('/frame');
+    await sleep(500);
+    await p.mouse.move(200, 200);
+    await p.mouse.move(210, 220, { steps: 3 });
+    await sleep(150);
+    await p.mouse.move(215, 222);
+    await until('the button in the frame', async () => (await inspect(p)).some(e => e.class === 'pill'));
+  },
+  async 'button goes away and comes back'(open) {
+    const p = await open('/direct');
+    await openMenu(p);
+    await find(p, 'row', '90p MP4');
+    await p.mouse.click(900, 500);
+    await until('the menu closes', async () => !(await inspect(p)).some(e => e.class === 'panel'));
+    await until('the button hides', async () => { const pill = (await inspect(p)).find(e => e.class === 'pill'); return !(await middle(p, pill)); });
+    await openMenu(p);
+  },
+  async 'YouTube'(open) {
+    const p = await open('https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=5s', `
+      <ytd-app><div id="movie_player" class="html5-video-player">${video(`src="${base}/media/clip.mp4"`)}<a class="ytp-title-link" href="https://www.youtube.com/watch?v=aqz-KE-bpKQ">t</a></div>
+      <a href="/watch?v=OTHERvideo1">next</a></ytd-app>`);
+    await openMenu(p);
+    await find(p, 'row', 'Best quality');
+    await find(p, 'row', '1080p60');
+    assert.deepEqual(await rows(p), ['1080p60 MP4 · H.264 + AAC 19.7 MB', '720p MP4 · H.264 + AAC 13.5 MB', '360p MP4 · H.264 + AAC 7.4 MB', 'M4A 1.2 MB', 'MP3 ≈ 143 KB', '1 more encoding…']);
+    await shot(p, 'menu-youtube');
+    assert.equal(lookedUp().at(-1), 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+    await click(p, await find(p, 'row', '1 more encoding'));
+    await find(p, 'row', 'VP9');
+  },
+  async 'YouTube preview on the home page'(open) {
+    const p = await open('https://www.youtube.com/', `<ytd-video-preview><a href="/watch?v=PREVIEWvid1">x</a><div id="inline-preview-player">${video(`src="${base}/media/clip.mp4"`)}</div></ytd-video-preview>`);
+    await openMenu(p);
+    await find(p, 'row', '1080p60');
+    assert.equal(lookedUp().at(-1), 'https://www.youtube.com/watch?v=PREVIEWvid1');
+  },
+  async 'Instagram feed'(open) {
+    const post = (n, id) => `<article><header><a href="/someone/">someone</a></header><div><div id="v${n}">${video(`src="${base}/media/clip.mp4"`)}</div></div>
+      <a href="/someone/reel/${id}/liked_by/">likes</a><a href="/someone/reel/${id}/"><time>1h</time></a></article>`;
+    const p = await open('https://www.instagram.com/', post(1, 'AAAAfirst') + post(2, 'BBBBsecond'));
+    await p.evaluate(() => scrollTo(0, 400));
+    await openMenu(p, '#v2 video');
+    await find(p, 'row', '1080p60');
+    assert.equal(lookedUp().at(-1), 'https://www.instagram.com/reel/BBBBsecond/');
+    await shot(p, 'menu-instagram');
+  },
+  async 'Facebook reel'(open) {
+    const p = await open('https://www.facebook.com/reel/1195289147628387', `<div data-video-id="1195289147628387"><div>${video(`src="${base}/media/clip.mp4"`)}</div></div>`);
+    await openMenu(p);
+    await click(p, await find(p, 'row', '1080p60'));
+    assert.equal(lookedUp().at(-1), 'https://www.facebook.com/watch/?v=1195289147628387');
+    const log = probe(await arrived('Video of the page.mp4'));
+    assert.match(log, /Video: h264/);
+    assert.match(log, /Audio: aac/);
+  },
+  async 'choosing before the list is there'(open) {
+    const p = await open('https://www.youtube.com/watch?v=QUICKvideo1', video(`src="${base}/media/clip.mp4"`));
+    await openMenu(p);
+    await click(p, await find(p, 'row', 'MP3'));
+    await arrived('Video of the page.mp3');
+  },
+  async 'stream of a site yt-dlp is stuck on'(open) {
+    const p = await open('https://www.reddit.com/r/x/comments/broken/', video());
+    await p.evaluate(({ base, load }) => {
+      new Function(load.replaceAll("'/media", `'${base}/media`))();
+      fetch(`${base}/media/fmp4/all.m3u8`).then(r => r.text());
+    }, { base, load: fromMemory });
+    await sleep(300);
+    await openMenu(p);
+    await find(p, 'row', '1080p');
+    assert.match(lookedUp().at(-1), /broken/);
+  },
+  async 'addresses of videos on many sites'(open) {
+    const near = href => `<div><a href="/someone">x</a><div>VIDEO</div><a href="${href}">1h</a></div><div><a href="/other/status/99">y</a></div>`;
+    const cases = [
+      ['https://www.youtube.com/shorts/abcdefghijk', 'VIDEO', 'https://www.youtube.com/watch?v=abcdefghijk'],
+      ['https://www.youtube.com/watch?list=PL1&v=abcdefghij-', 'VIDEO', 'https://www.youtube.com/watch?v=abcdefghij-'],
+      ['https://www.youtube-nocookie.com/embed/abcdefghij_?autoplay=1', 'VIDEO', 'https://www.youtube.com/watch?v=abcdefghij_'],
+      ['https://www.youtube.com/live/abcdefghijk', 'VIDEO', 'https://www.youtube.com/watch?v=abcdefghijk'],
+      ['https://music.youtube.com/watch?v=abcdefghijk', 'VIDEO', 'https://www.youtube.com/watch?v=abcdefghijk'],
+      ['https://www.instagram.com/reels/Cabc_1-x/', 'VIDEO', 'https://www.instagram.com/reel/Cabc_1-x/'],
+      ['https://www.instagram.com/p/Cabc/?img_index=2', 'VIDEO', 'https://www.instagram.com/p/Cabc/'],
+      ['https://www.instagram.com/stories/someone/123/', 'VIDEO', 'https://www.instagram.com/stories/someone/123/'],
+      ['https://www.facebook.com/', '<div data-video-id="123"><div>VIDEO</div></div>', 'https://www.facebook.com/watch/?v=123'],
+      ['https://www.facebook.com/somepage', near('/somepage/videos/456/'), 'https://www.facebook.com/somepage/videos/456/'],
+      ['https://www.facebook.com/share/r/AbC1/', 'VIDEO', 'https://www.facebook.com/share/r/AbC1/'],
+      ['https://x.com/home', near('/someone/status/42/analytics'), 'https://x.com/someone/status/42'],
+      ['https://x.com/someone/status/43/video/1', 'VIDEO', 'https://x.com/someone/status/43/video/1'],
+      ['https://www.tiktok.com/foryou', '<div id="xgwrapper-0-7234567"><div>VIDEO</div></div>', 'https://www.tiktok.com/@/video/7234567'],
+      ['https://www.tiktok.com/@some.one/video/99', 'VIDEO', 'https://www.tiktok.com/@some.one/video/99'],
+      ['https://www.reddit.com/', '<shreddit-post permalink="/r/a/comments/b/c/"><div>VIDEO</div></shreddit-post>', 'https://www.reddit.com/r/a/comments/b/c/'],
+      ['https://vimeo.com/76979871', 'VIDEO', 'https://vimeo.com/76979871'],
+      ['https://example.com/watch?v=abcdefghijk', 'VIDEO', null],
+      ['https://notyoutube.com/watch?v=abcdefghijk', 'VIDEO', null],
+    ];
+    const p = await open('/nothing');
+    await p.addScriptTag({ path: path.join(root, 'Extension/sites.js') }).catch(() => {});
+    for (const [here, html, expected] of cases) {
+      const got = await p.evaluate(({ here, html }) => {
+        document.head.replaceChildren(Object.assign(document.createElement('base'), { href: here }));
+        document.body.innerHTML = html.replace('VIDEO', '<video></video>');
+        return XDMSites.link(document.querySelector('video'), here);
+      }, { here, html });
+      assert.equal(got, expected, here);
+    }
+  },
+  async 'pages do not notice the extension'(open) {
+    const p = await open('/hls');
+    assert.deepEqual(await p.evaluate(() => [Response.prototype.text, Response.prototype.arrayBuffer, XMLHttpRequest.prototype.open, URL.createObjectURL]
+      .map(f => [f.name, f.length, /\[native code\]/.test(Function.prototype.toString.call(f))])), [['text', 0, true], ['arrayBuffer', 0, true], ['open', 2, true], ['createObjectURL', 1, true]]);
+    assert.deepEqual(await p.evaluate(() => [...document.documentElement.children].map(e => e.localName)), ['head', 'body']);
+  },
+  async 'errors are explained'(open) {
+    const p = await open('https://www.reddit.com/r/x/comments/private/', video(`src="${base}/media/clip.mp4"`));
+    await openMenu(p);
+    const note = await find(p, 'error', 'needs a sign-in');
+    await shot(p, 'menu-error');
+    assert.match(note.text, /Chrome/);
+    await find(p, 'row', 'Try again');
+  },
+  async 'ordinary downloads move to XDM'(open) {
+    const p = await open('/files');
+    await p.click('#ok');
+    const file = await arrived('big file.zip');
+    assert.deepEqual(fs.readFileSync(file), big);
+    await until('the browser forgets it', async () => (await background.evaluate(() => chrome.downloads.search({}))).length === 0);
+  },
+  async 'downloads XDM cannot repeat stay in the browser'(open) {
+    const p = await open('/files');
+    for (const [link, name] of [['#once', 'once.zip'], ['#small', 'small.zip']]) {
+      await p.click(link);
+      const file = path.join(profile, 'downloads', name);
+      await until(name, () => fs.existsSync(file));
+      assert.equal(fs.statSync(file).size, link === '#once' ? big.length : 5000);
+      assert.ok(!fs.existsSync(path.join(downloads, name)));
+    }
+  },
+  async 'toolbar popup'(open) {
+    const p = await open('/hls');
+    await sleep(500);
+    const id = await background.evaluate(async () => (await chrome.tabs.query({ url: 'http://127.0.0.1/hls' }))[0].id);
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 350, height: 520 });
+    popup.on('console', m => console.log(`      popup: ${m.text()}`)).on('pageerror', e => console.log(`      popup: ${e}`));
+    await popup.addInitScript(async id => { const { get } = chrome.tabs; chrome.tabs.query = async () => [await get(id)]; }, id);
+    await popup.goto(`chrome-extension://${ID}/popup.html`);
+    await popup.getByRole('menuitem', { name: '1080p' }).waitFor({ timeout: 8000 }).catch(async () => assert.fail(await popup.locator('body').innerText()));
+    assert.match(await popup.locator('#status').textContent(), /Ready|running/);
+    await shot(popup, 'popup');
+    await popup.getByLabel('Show the button on videos').uncheck();
+    await popup.close();
+    await sleep(200);
+    await p.mouse.move(100, 100);
+    await p.mouse.move(300, 200, { steps: 5 });
+    await sleep(400);
+    assert.ok(!(await inspect(p)).some(e => e.class === 'pill'), 'switched off');
+    await background.evaluate(() => chrome.storage.local.set({ button: true }));
+  },
+};
+
+let context, background;
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  for (const folder of [home, downloads]) fs.mkdirSync(folder, { recursive: true });
+  if (shots) fs.mkdirSync(shots, { recursive: true });
+  const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), XDM_FFMPEG: ffmpeg };
+  let app;
+  if (!process.env.XDM_APP) {
+    fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ folder: `file://${downloads}/` }));
+    app = spawn(path.join(bin, 'xdm'), ['serve'], { env, stdio: 'inherit' });
+    await until('xdm serve', () => fs.existsSync(path.join(home, 'xdm.sock')));
+  }
+  const browser = await launch({ profile, bin, env });
+  ({ context, background } = browser);
+  background.on('console', m => console.log(`      background: ${m.text()}`));
+  const open = async (address, html) => {
+    const p = await context.newPage();
+    p.errors = [];
+    p.on('pageerror', e => p.errors.push(String(e)));
+    p.on('console', m => m.type() === 'error' && process.env.VERBOSE && console.log(`      page: ${m.text()}`));
+    if (html) await p.route(url => url.origin === new URL(address).origin, r => r.fulfill({ contentType: 'text/html', body: `<!doctype html><title>x</title><body style="margin:0;background:#556">${html}` }));
+    await p.goto(html ? address : base + address);
+    await sleep(300);
+    return p;
+  };
+
+  let failed = 0;
+  const wanted = process.argv[2] ?? '', part = /^(\d+)\/(\d+)$/.exec(wanted);
+  for (const [index, [name, test]] of Object.entries(tests).entries()) {
+    if (part ? index % part[2] !== part[1] - 1 : !name.includes(wanted)) continue;
+    const start = Date.now();
+    try {
+      await test(open);
+      console.log(`ok    ${name} (${Date.now() - start} ms)`);
+    } catch (error) {
+      failed++;
+      console.log(`FAIL  ${name}\n      ${String(error.message).split('\n').slice(0, 14).join('\n      ')}`);
+      console.log('      app: ', JSON.stringify(await ask({ type: 'status' }).then(r => r.status.recent, String)), '\n      files:', fs.readdirSync(downloads).join(', '));
+      const p = context.pages().at(-1);
+      if (p) console.log('      menu:', JSON.stringify((await inspect(p).catch(() => [])).filter(e => /row|note|title/.test(e.class)).map(e => e.text)).slice(0, 600));
+    }
+    for (const p of context.pages().slice(1)) await p.close();
+  }
+  await browser.close();
+  app?.kill();
+  await sleep(500);
+  server.close();
+  fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  console.log(failed ? `${failed} failed` : 'All passed');
+  process.exit(failed ? 1 : 0);
+})().catch(error => { console.error(error); process.exit(1); });

@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "XDM Download Button",
+  "short_name": "XDM",
+  "version": "1.0.0",
+  "description": "Puts a download button with quality choices on videos and hands downloads to the XDM app.",
+  "minimum_chrome_version": "123",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAur9aEJiAMsa8enTic1XUxIDg2IoBKIMYuFzJPy/V/kKHcq9XrgZ/+ZX8b7sRHH7BMrXvuX64693kdp6VvZIpuwNX3ei45A1HlA6SQ3Dyo/M8Ih2sm3sdxtiMCSALNqRWtNRKiZmW0BrSgoZxLqPLjAaC4Tn5hzkVo035ZxSOtKxHAfS5Dvekp5Rwt2uREUM6gY1oxstoT4fh7qlsi46BvJ0dmLLFTvRbdYnBy6qkWR4+I3+wF01qpbGx5GKMIhrt+r5eK8VO0jDanVC6eIjOGRUMY7wnhh26WXzG0Znh6YnqAWAUNI6r9TWDVqP93gSdydYv/KwLPhPVPZsfD8zi4QIDAQAB",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_popup": "popup.html", "default_title": "XDM" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["nativeMessaging", "webRequest", "cookies", "downloads", "contextMenus", "storage"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": [
+        "*://*.youtube.com/*", "*://*.youtube-nocookie.com/*", "*://*.instagram.com/*", "*://*.facebook.com/*", "*://*.twitter.com/*", "*://*.x.com/*",
+        "*://*.tiktok.com/*", "*://*.reddit.com/*", "*://*.vimeo.com/*", "*://*.dailymotion.com/*", "*://*.twitch.tv/*", "*://*.soundcloud.com/*",
+        "*://accounts.google.com/*", "*://*.google.com/recaptcha/*", "*://*.recaptcha.net/*", "*://*.hcaptcha.com/*", "*://challenges.cloudflare.com/*", "*://*.arkoselabs.com/*"
+      ],
+      "js": ["hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["sites.js", "menu.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_origin_as_fallback": true
+    }
+  ]
+}

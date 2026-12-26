@@ -11,6 +11,8 @@ public struct Lookup: Codable, Equatable, Sendable {
     public var height: Int?
     public var playlistIndex: Int?
     public var wholePlaylist = false
+    /// The browser saw a stream's playlist come from here, whatever the address looks like.
+    public var isStream = false
 
     public init(url: URL, context: HTTPContext = HTTPContext(), page: URL? = nil, title: String? = nil) {
         self.url = url
@@ -18,6 +20,10 @@ public struct Lookup: Codable, Equatable, Sendable {
         self.page = page
         self.title = title
     }
+}
+
+extension Lookup {
+    var leadsToStream: Bool { isStream || Prober.isPlaylist(url) }
 }
 
 public enum Found: Equatable, Sendable {
@@ -51,7 +57,11 @@ public actor Prober {
     /// Cookies and headers change all the time without making it a different question.
     private struct Question: Hashable {
         let url: URL, index: Int?, whole: Bool, preference: Preference
-        init(_ l: Lookup, _ o: Options) { (url, index, whole, preference) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference) }
+        /// Streams have no title of their own; it comes from the page.
+        let title: String?
+        init(_ l: Lookup, _ o: Options) {
+            (url, index, whole, preference, title) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference, l.leadsToStream ? l.title : nil)
+        }
     }
 
     private let folder: URL
@@ -70,7 +80,7 @@ public actor Prober {
     }
 
     public func look(_ lookup: Lookup, options: Options = Options()) async throws -> Found {
-        if !Self.isMediaPage(lookup.url), !Self.isPlaylist(lookup.url) {
+        if !Self.isMediaPage(lookup.url), !lookup.leadsToStream {
             if let file = try await Self.file(at: lookup) { return .file(file) }
         }
         return .media(try await media(lookup, options: options).info)
@@ -82,7 +92,7 @@ public actor Prober {
         if !fresh, let token = recent[question], let known = details(token), known.created > Date().addingTimeInterval(-600) { return known }
         if let running = running[question] { return try await running.value }
         let task = Task { [self] in
-            Self.isPlaylist(lookup.url) ? try await stream(lookup, options) : try await page(lookup, options)
+            lookup.leadsToStream ? try await stream(lookup, options) : try await page(lookup, options)
         }
         running[question] = task
         defer { running[question] = nil }

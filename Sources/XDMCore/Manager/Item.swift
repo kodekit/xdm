@@ -44,6 +44,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     public var added = Date()
     public var finished: Date?
 
+    /// See `Lookup.isStream`.
+    var isStream: Bool?
     /// How many lists had to be opened to get to this one. Keeps a page that lists itself from expanding forever.
     var depth: Int?
     /// Request headers and cookies. Wiped as soon as the download is done.
@@ -108,10 +110,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var updatesYTDLP = true
     /// Applied to every media download, which then goes through yt-dlp itself.
     public var ytdlpOptions = ""
-    /// Take over ordinary downloads started in the browser.
-    public var takesOverDownloads = true
-    /// Smaller files stay with the browser.
-    public var minimumTakeover: Int64 = 1_000_000
     public var showsNotifications = true
 
     public init() {}
@@ -131,8 +129,6 @@ public struct Settings: Codable, Equatable, Sendable {
         read(.ytdlpChannel, &ytdlpChannel)
         read(.updatesYTDLP, &updatesYTDLP)
         read(.ytdlpOptions, &ytdlpOptions)
-        read(.takesOverDownloads, &takesOverDownloads)
-        read(.minimumTakeover, &minimumTakeover)
         read(.showsNotifications, &showsNotifications)
         connections = max(1, min(32, connections))
         maximumActive = max(1, min(20, maximumActive))

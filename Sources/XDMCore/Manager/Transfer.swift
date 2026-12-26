@@ -111,6 +111,7 @@ final class Transfer: @unchecked Sendable {
     private var lookup: Lookup {
         var lookup = Lookup(url: item.url, context: item.context, page: item.page, title: item.title == Item.placeholder(for: item.url) ? nil : item.title)
         lookup.playlistIndex = item.playlistIndex
+        lookup.isStream = item.isStream ?? false
         return lookup
     }
 

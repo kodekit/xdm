@@ -20,6 +20,8 @@ public struct BridgeRequest: Codable, Sendable {
     /// Height of the picture that was playing.
     public var height: Int?
     public var playlistIndex: Int?
+    /// The browser knows this to be a stream's playlist.
+    public var isStream: Bool?
     /// The choice made from an earlier `look`, whose token goes with it.
     public var want: Want?
     public var token: String?
@@ -39,11 +41,6 @@ public struct BridgeReply: Codable, Sendable {
     public struct Failure: Codable, Equatable, Sendable {
         public var kind: String
         public var message: String
-    }
-    public struct Options: Codable, Equatable, Sendable {
-        public var takesOverDownloads: Bool
-        public var minimumTakeover: Int64
-        public var usesBrowserSession: Bool
     }
     public struct File: Codable, Equatable, Sendable {
         public var name: String
@@ -69,7 +66,6 @@ public struct BridgeReply: Codable, Sendable {
     public var ok = true
     public var error: Failure?
     public var version: String?
-    public var options: Options?
     public var media: MediaInfo?
     public var file: File?
     public var item: UUID?
@@ -96,11 +92,7 @@ extension DownloadManager {
         var reply = BridgeReply(id: request.id)
         do {
             switch request.type {
-            case .hello:
-                let settings = await settings
-                reply.version = Version.current
-                reply.options = .init(takesOverDownloads: settings.takesOverDownloads, minimumTakeover: settings.minimumTakeover,
-                                      usesBrowserSession: settings.usesBrowserSession)
+            case .hello: reply.version = Version.current
             case .look:
                 switch try await prober.look(try request.lookup(), options: await settings.probing) {
                 case .file(let info): reply.file = .init(name: info.filename, bytes: info.total, resumable: info.resumable)
@@ -132,6 +124,7 @@ extension DownloadManager {
         item.name = request.name.map { Filename.sanitize($0) }
         item.page = lookup.page
         item.playlistIndex = lookup.playlistIndex
+        item.isStream = request.isStream
         item.token = request.token
         return item
     }
@@ -168,6 +161,7 @@ extension BridgeRequest {
         var lookup = Lookup(url: url, context: context, page: page, title: title)
         lookup.height = height
         lookup.playlistIndex = playlistIndex
+        lookup.isStream = isStream ?? false
         return lookup
     }
 }

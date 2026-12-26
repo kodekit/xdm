@@ -144,7 +144,7 @@ struct YTDLP {
         }
         if has("drm") { return StreamDownload.drmError }
         if has("log in", "login", "logged-in", "logged in", "sign in", "registered users", "private", "cookies", "empty media response", "members-only", "join this channel") {
-            return XDMError(.needsLogin, "This video needs a sign-in. Open it in Chrome while signed in and start the download there. (\(message))")
+            return XDMError(.needsLogin, "This video needs a sign-in. Sign in to the site in Chrome and start the download from there. (\(message))")
         }
         if has("unsupported url", "no video formats found", "no video could be found", "there's no video", "there is no video") {
             return XDMError(.unsupported, "No downloadable video was found on this page.")
