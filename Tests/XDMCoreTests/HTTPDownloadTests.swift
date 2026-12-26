@@ -427,6 +427,33 @@ final class HTTPDownloadTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
     }
 
+    func testOnlyTheSilenceOfTheServerCounts() async throws {
+        @Sendable func load(_ path: String, limiter: RateLimiter? = nil) async -> (bytes: Int, error: Error?) {
+            let queue = DispatchQueue(label: "test"), connection = HTTPConnection(queue: queue, limiter: limiter, patience: 1)
+            defer { queue.async { connection.invalidate() } }
+            let request = HTTPContext().request(for: server.url(path))
+            return await withCheckedContinuation { continuation in
+                queue.async {
+                    var bytes = 0
+                    connection.start(request, handler: .init(response: { _ in true }, data: { bytes += $0.count },
+                                                             finish: { continuation.resume(returning: (bytes, $0)) }))
+                }
+            }
+        }
+        server.route("/silent") { _, response in
+            response.head(200, ["Content-Length": "10"])
+            response.write(Data("begin".utf8))
+            Thread.sleep(forTimeInterval: 3)
+        }
+        server.file("/f", Data(count: 25_000), .init(ranges: false))
+        async let silent = load("/silent")
+        async let limited = load("/f", limiter: RateLimiter(bytesPerSecond: 10_000))
+        let (one, two) = await (silent, limited)
+        XCTAssertEqual((one.error as? URLError)?.code, .timedOut)
+        XCTAssertNil(two.error, "the limit alone made the connection wait")
+        XCTAssertEqual(two.bytes, 25_000)
+    }
+
     func testFetcher() async throws {
         let data = sampleData(50_000)
         server.file("/seg", data)

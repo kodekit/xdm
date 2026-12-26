@@ -29,6 +29,14 @@ extension NSMenuItem {
     }
 }
 
+extension NSAlert {
+    convenience init(_ title: String, _ text: String, buttons: [String] = []) {
+        self.init()
+        (messageText, informativeText) = (title, text)
+        for title in buttons { addButton(withTitle: title) }
+    }
+}
+
 extension NSImage {
     @MainActor
     static func symbol(_ name: String, _ description: String? = nil) -> NSImage {

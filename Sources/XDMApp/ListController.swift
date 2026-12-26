@@ -33,7 +33,7 @@ final class ListController: NSViewController {
 
         let scroll = NSScrollView()
         scroll.documentView = table
-        scroll.hasVerticalScroller = true
+        (scroll.hasVerticalScroller, scroll.autohidesScrollers) = (true, true)
         scroll.drawsBackground = false
         empty.onAdd = { [weak self] in self?.onAdd("") }
         empty.onSetUpBrowser = { [weak self] in self?.onSetUpBrowser() }
@@ -221,12 +221,9 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         let items = selection, begun = items.filter { $0.state.isUnfinished && ($0.received > 0 || $0.state.isActive) }
         guard !items.isEmpty else { return }
         guard !begun.isEmpty, let window = view.window else { return remove(items) }
-        let alert = NSAlert()
-        alert.messageText = begun.count == 1 ? "Remove the unfinished download?" : "Remove \(begun.count) unfinished downloads?"
-        alert.informativeText = "The part that has already arrived will be deleted."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] in if $0 == .alertFirstButtonReturn { self?.remove(items) } }
+        NSAlert(begun.count == 1 ? "Remove the unfinished download?" : "Remove \(begun.count) unfinished downloads?",
+                "The part that has already arrived will be deleted.", buttons: ["Remove", "Cancel"])
+            .beginSheetModal(for: window) { [weak self] in if $0 == .alertFirstButtonReturn { self?.remove(items) } }
     }
     private func remove(_ items: [Item]) { Task { await model.manager.remove(items.map(\.id)) } }
 
@@ -246,10 +243,7 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
     private func existing(_ item: Item) -> URL? {
         guard let file = item.file else { return nil }
         if FileManager.default.fileExists(atPath: file.path) { return file }
-        let alert = NSAlert()
-        alert.messageText = "“\(file.lastPathComponent)” is no longer there"
-        alert.informativeText = "It was moved, renamed or deleted. Choose Download Again to get it back."
-        alert.runModal()
+        NSAlert("“\(file.lastPathComponent)” is no longer there", "It was moved, renamed or deleted. Choose Download Again to get it back.").runModal()
         return nil
     }
 }

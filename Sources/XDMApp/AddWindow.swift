@@ -36,7 +36,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         text.allowsUndo = true
         text.delegate = self
         text.setAccessibilityLabel("Links")
-        scroll.borderType = .bezelBorder
+        (scroll.borderType, scroll.autohidesScrollers) = (.bezelBorder, true)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isHidden = true

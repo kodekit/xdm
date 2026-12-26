@@ -1,5 +1,6 @@
 // A hand on the mouse and an eye on what is on the screen, for the experiments on the Mac test machine.
 //   hand where "Google Chrome" "Developer mode"     prints the middle of the first element with that text
+//   hand read "Google Chrome" "Address and search bar"    prints all its texts
 //   hand tree Finder                                prints what can be seen, for finding out why something was not found
 //   hand move X Y · hand click X Y · hand drag X1 Y1 X2 Y2
 import AppKit
@@ -58,6 +59,11 @@ case "where":
         usleep(300_000)
     }
     print("not found: \(words[2])"); exit(1)
+case "read":
+    walk(program(words[1])) { element, _ in
+        let t = texts(element); guard t.contains(words[2]) else { return false }
+        print(t.joined(separator: " | ")); return true
+    }
 case "tree":
     walk(program(words[1]), limit: 1500) { element, depth in
         let t = texts(element).joined(separator: " | ").prefix(90)

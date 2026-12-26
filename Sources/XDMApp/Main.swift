@@ -81,10 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !startsHidden { _ = try? other.send(BridgeRequest(.show)) }
                 exit(0)
             }
-            let alert = NSAlert()
-            alert.messageText = "The browser cannot reach XDM"
-            alert.informativeText = error.localizedDescription
-            alert.runModal()
+            tell("The browser cannot reach XDM", error.localizedDescription)
         }
     }
 
@@ -94,13 +91,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func explainTemporaryPlace() {
-        let alert = NSAlert()
-        alert.messageText = "Please move XDM to the Applications folder"
-        alert.informativeText = "It is running from a disk image or another temporary place, where the browser would not find it. Quit XDM, drag it into Applications, and open it from there."
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Continue Anyway")
-        NSApp.activate(ignoringOtherApps: true)
-        if alert.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
+        tell("Please move XDM to the Applications folder",
+             "It is running from a disk image or another temporary place, where the browser would not find it. Quit XDM, drag it into Applications, and open it from there.",
+             buttons: ["Quit", "Continue Anyway"]) { NSApp.terminate(nil) }
+    }
+
+    /// A message for the start. The window comes first and does not wait for it.
+    private func tell(_ title: String, _ text: String, buttons: [String] = [], onFirst: @escaping () -> Void = {}) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+            showWindow()
+            NSAlert(title, text, buttons: buttons).beginSheetModal(for: window.window!) { if $0 == .alertFirstButtonReturn { onFirst() } }
+        }
     }
 
     // MARK: Windows
@@ -174,13 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue ?? 0
         if reason == 0, model.snapshot.items.contains(where: \.state.isActive) { // not when the Mac shuts down
-            let alert = NSAlert()
-            alert.messageText = "Downloads are still running"
-            alert.informativeText = "They will be paused. You can resume them the next time you open XDM."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
             NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+            let question = NSAlert("Downloads are still running", "They will be paused. You can resume them the next time you open XDM.", buttons: ["Quit", "Cancel"])
+            if question.runModal() != .alertFirstButtonReturn { return .terminateCancel }
         }
         server?.stop()
         Task {

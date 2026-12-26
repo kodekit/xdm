@@ -27,7 +27,7 @@ public struct HTTPContext: Codable, Equatable, Sendable {
             parts.password = nil
             target = parts.url ?? url
         }
-        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
         let isHome = host == nil || host == target.host?.lowercased()
         for (name, value) in headers where isHome || name.lowercased() != "authorization" { request.setValue(value, forHTTPHeaderField: name) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
@@ -62,15 +62,20 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     private let queue: DispatchQueue
     private let limiter: RateLimiter?
+    private let patience: TimeInterval
     private var session: URLSession!
     private var task: URLSessionDataTask?
     private var handler: Handler?
     private(set) var jar: CookieJar
+    private var lastSign = DispatchTime.now()
+    private var isWatching = false
 
-    init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar()) {
+    /// - Parameter patience: for how many seconds a server may be silent.
+    init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar(), patience: TimeInterval = 30) {
         self.queue = queue
         self.limiter = limiter
         self.jar = jar
+        self.patience = patience
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -79,19 +84,38 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpMaximumConnectionsPerHost = 1
-        config.timeoutIntervalForRequest = 30
         let arrivals = OperationQueue()
         arrivals.maxConcurrentOperationCount = 1
         // Separate from the owner's, because a speed limit keeps it waiting.
-        arrivals.underlyingQueue = DispatchQueue(label: "xdm.arrivals")
+        arrivals.underlyingQueue = DispatchQueue(label: "xdm.arrivals", qos: queue.qos)
         session = URLSession(configuration: config, delegate: self, delegateQueue: arrivals)
     }
 
     func start(_ request: URLRequest, handler: Handler) {
         cancel()
         self.handler = handler
+        var request = request
+        request.timeoutInterval = 7 * 24 * 3600 // see watch()
         task = session.dataTask(with: request)
+        lastSign = .now()
+        watch()
         task?.resume()
+    }
+
+    /// Ends a request on which the server has gone silent. The clock of URLSession would not do: it also runs
+    /// while the speed limit holds the connection back.
+    private func watch() {
+        guard !isWatching else { return }
+        isWatching = true
+        queue.asyncAfter(deadline: lastSign + patience) { [weak self] in
+            guard let self else { return }
+            isWatching = false
+            guard task != nil else { return }
+            if .now() < lastSign + patience { return watch() }
+            let handler = handler
+            cancel()
+            handler?.finish(URLError(.timedOut))
+        }
     }
 
     func cancel() {
@@ -115,6 +139,7 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     private func follow(_ response: HTTPURLResponse, from original: URLRequest?, to newRequest: URLRequest) -> URLRequest? {
         guard let original, let target = newRequest.url, ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }
+        lastSign = .now()
         jar.absorb(response)
         var next = newRequest
         for (name, value) in original.allHTTPHeaderFields ?? [:] where name.lowercased() != "host" {
@@ -132,6 +157,7 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         let isWanted = queue.sync { () -> Bool in
             guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return false }
+            lastSign = .now()
             #if !canImport(Darwin)
             // Linux Foundation also reports a proxy's bare "200 Connection established". The real answer follows.
             if http.statusCode == 200, http.allHeaderFields.isEmpty { return true }
@@ -144,12 +170,13 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         queue.sync {
             guard dataTask === task, let handler else { return }
+            lastSign = .now()
             handler.data(data)
             limiter?.note(data.count)
         }
         // URLSession reads on once this returns. Nothing else holds a connection back: a suspended task goes on
         // receiving at full speed. The steps are short so that a new limit, or the end of the task, is noticed soon.
-        while let pause = limiter?.pause, pause > 0, queue.sync(execute: { dataTask === task }) {
+        while let pause = limiter?.pause, pause > 0, queue.sync(execute: { lastSign = .now(); return dataTask === task }) {
             Thread.sleep(forTimeInterval: min(pause, 0.2))
         }
     }

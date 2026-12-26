@@ -47,7 +47,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         table.setAccessibilityLabel("Filter")
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 190, height: 480))
         scroll.documentView = table
-        scroll.hasVerticalScroller = true
+        (scroll.hasVerticalScroller, scroll.autohidesScrollers) = (true, true)
         scroll.drawsBackground = false
         view = scroll
         table.selectRowIndexes([0], byExtendingSelection: false)
