@@ -1,7 +1,7 @@
 #!/bin/bash
 # What can only be found out on a Mac: whether every connection really is one, whether the speed limit holds, and the real sites.
 . "$(dirname "$0")/common.sh"
-CLI=$ROOT/build/XDM.app/Contents/Helpers/xdm; [ -x "$CLI" ] || CLI=$(swift build --scratch-path .build/tests --show-bin-path)/xdm
+CLI=$ROOT/build/XDM.app/Contents/Helpers/xdm; [ -x "$CLI" ] || CLI=$(swift build --scratch-path /tmp/tests --show-bin-path)/xdm
 export XDM_HOME=$PWD/out/home XDM_FFMPEG=$PWD/vendor/ffmpeg/ffmpeg; mkdir -p "$XDM_HOME" out/files
 last() { tr '\r' '\n' < "$1" | sed 's/.*\[K//' | grep . | tail -1; }
 seconds() { python3 -c "import time;print(time.time())"; }

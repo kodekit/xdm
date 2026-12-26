@@ -182,14 +182,16 @@ final class BridgeTests: XCTestCase {
     }
 
     func testRegistersWithInstalledBrowsersOnly() throws {
-        let base = scratch["Library"], chrome = Browsers.folders[0]
-        try FileManager.default.createDirectory(at: base.appendingPathComponent(chrome.path), withIntermediateDirectories: true)
-        XCTAssertEqual(Browsers.register(host: URL(fileURLWithPath: "/Applications/XDM.app/Contents/MacOS/xdm-host"), in: base), [chrome.name])
-        let file = base.appendingPathComponent(chrome.path + "/NativeMessagingHosts/com.kodekit.xdm.json")
+        let base = scratch["Library"], chrome = Browsers.known[0], host = URL(fileURLWithPath: "/Applications/XDM.app/Contents/MacOS/xdm-host")
+        try FileManager.default.createDirectory(at: base.appendingPathComponent(chrome.folder), withIntermediateDirectories: true)
+        XCTAssertEqual(Browsers.register(host: host, in: base), [chrome.name])
+        let file = base.appendingPathComponent(chrome.folder + "/NativeMessagingHosts/com.kodekit.xdm.json")
         let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
         XCTAssertEqual(json["path"] as? String, "/Applications/XDM.app/Contents/MacOS/xdm-host")
         XCTAssertEqual(json["allowed_origins"] as? [String], ["chrome-extension://calnkgodbbfhkomkpfcnbaoconciehdb/"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: base.appendingPathComponent(Browsers.folders[1].path).path))
+        let other = Browsers.known[1]
+        XCTAssertFalse(FileManager.default.fileExists(atPath: base.appendingPathComponent(other.folder).path))
+        XCTAssertEqual(Browsers.register(host: host, installed: [other.name], in: base), [chrome.name, other.name], "installed, but never started")
         Browsers.unregister(in: base)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }

@@ -3,7 +3,7 @@
 A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from macOS 13 on).
 
 - **A button on every video** in Chrome, Edge, Brave and their relatives, with a choice of qualities: 4K to 360p, M4A, MP3.
-- **YouTube, Instagram, Facebook** and everything else yt-dlp can read, including private posts you are signed in to.
+- **YouTube, Instagram, Facebook** and everything else yt-dlp can read. Where a site asks for a sign-in, XDM uses the one in your browser.
 - **Streams without a link**: HLS (`.m3u8`, `.ts`), also when the page hides the address, uses it only once or encrypts the pieces.
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a restart.
 - **Ordinary downloads** move from the browser to XDM by themselves.
@@ -97,5 +97,5 @@ scripts/test-browser.sh
 ## Licences
 
 The app contains [FFmpeg](https://ffmpeg.org) (LGPL 2.1) and [LAME](https://lame.sourceforge.io) (LGPL 2), built from the
-unchanged sources that `scripts/build-ffmpeg.sh` names. [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) is
+sources that `scripts/build-ffmpeg.sh` names. The only change is one line less in LAME's list of symbols. [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) is
 downloaded separately. Please respect the rights of the people whose work you download.

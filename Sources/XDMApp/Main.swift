@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             // Another copy of XDM is running. It is the one to use.
             if let other = try? BridgeClient() {
-                _ = try? other.send(BridgeRequest(.show))
+                if !startsHidden { _ = try? other.send(BridgeRequest(.show)) }
                 exit(0)
             }
             let alert = NSAlert()

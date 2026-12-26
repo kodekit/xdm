@@ -219,13 +219,11 @@ enum BrowserSetup {
     static func prepare() {
         if let source = Bundle.main.resourceURL?.appendingPathComponent("Extension") { _ = try? Browsers.copyExtension(from: source, to: folder) }
         let host = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/xdm-host")
-        if FileManager.default.isExecutableFile(atPath: host.path) { Browsers.register(host: host) }
+        if FileManager.default.isExecutableFile(atPath: host.path) { Browsers.register(host: host, installed: installed().map(\.name)) }
     }
 
     static func installed() -> [(name: String, app: URL)] {
-        [("Google Chrome", "com.google.Chrome"), ("Google Chrome Beta", "com.google.Chrome.beta"), ("Chromium", "org.chromium.Chromium"), ("Microsoft Edge", "com.microsoft.edgemac"),
-         ("Brave", "com.brave.Browser"), ("Vivaldi", "com.vivaldi.Vivaldi"), ("Arc", "company.thebrowser.Browser"), ("Opera", "com.operasoftware.Opera")]
-            .compactMap { name, id in NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { (name, $0) } }
+        Browsers.known.compactMap { browser in NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser.bundle).map { (browser.name, $0) } }
     }
 
     static func openExtensionsPage(of app: URL) {

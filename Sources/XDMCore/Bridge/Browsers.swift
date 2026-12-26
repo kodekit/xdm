@@ -7,34 +7,46 @@ public enum Browsers {
     public static let extensionID = "calnkgodbbfhkomkpfcnbaoconciehdb"
 
     /// Every browser built on Chromium looks for the registration in its own folder.
+    public struct Browser { public let name: String, bundle: String, folder: String }
     #if os(macOS)
-    static let folders: [(name: String, path: String)] = [
-        ("Google Chrome", "Google/Chrome"), ("Google Chrome Beta", "Google/Chrome Beta"), ("Google Chrome Dev", "Google/Chrome Dev"),
-        ("Google Chrome Canary", "Google/Chrome Canary"), ("Google Chrome for Testing", "Google/ChromeForTesting"), ("Chromium", "Chromium"),
-        ("Microsoft Edge", "Microsoft Edge"), ("Brave", "BraveSoftware/Brave-Browser"), ("Vivaldi", "Vivaldi"),
-        ("Opera", "com.operasoftware.Opera"), ("Arc", "Arc/User Data"),
+    public static let known = [
+        Browser(name: "Google Chrome", bundle: "com.google.Chrome", folder: "Google/Chrome"),
+        Browser(name: "Google Chrome Beta", bundle: "com.google.Chrome.beta", folder: "Google/Chrome Beta"),
+        Browser(name: "Google Chrome Dev", bundle: "com.google.Chrome.dev", folder: "Google/Chrome Dev"),
+        Browser(name: "Google Chrome Canary", bundle: "com.google.Chrome.canary", folder: "Google/Chrome Canary"),
+        Browser(name: "Google Chrome for Testing", bundle: "com.google.chrome.for.testing", folder: "Google/ChromeForTesting"),
+        Browser(name: "Chromium", bundle: "org.chromium.Chromium", folder: "Chromium"),
+        Browser(name: "Microsoft Edge", bundle: "com.microsoft.edgemac", folder: "Microsoft Edge"),
+        Browser(name: "Brave", bundle: "com.brave.Browser", folder: "BraveSoftware/Brave-Browser"),
+        Browser(name: "Vivaldi", bundle: "com.vivaldi.Vivaldi", folder: "Vivaldi"),
+        Browser(name: "Opera", bundle: "com.operasoftware.Opera", folder: "com.operasoftware.Opera"),
+        Browser(name: "Arc", bundle: "company.thebrowser.Browser", folder: "Arc/User Data"),
     ]
     static var base: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true) }
     #else
-    static let folders: [(name: String, path: String)] = [
-        ("Google Chrome", "google-chrome"), ("Google Chrome for Testing", "google-chrome-for-testing"), ("Chromium", "chromium"),
-        ("Microsoft Edge", "microsoft-edge"), ("Brave", "BraveSoftware/Brave-Browser"),
+    public static let known = [
+        Browser(name: "Google Chrome", bundle: "", folder: "google-chrome"),
+        Browser(name: "Google Chrome for Testing", bundle: "", folder: "google-chrome-for-testing"),
+        Browser(name: "Chromium", bundle: "", folder: "chromium"),
+        Browser(name: "Microsoft Edge", bundle: "", folder: "microsoft-edge"),
+        Browser(name: "Brave", bundle: "", folder: "BraveSoftware/Brave-Browser"),
     ]
     static var base: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config", isDirectory: true) }
     #endif
 
-    /// Registers `host` with every browser found and returns their names. Safe to repeat.
+    /// Registers `host` with every browser that has been used here, and with those in `installed`, which may not
+    /// have been started yet. Returns their names. Safe to repeat.
     @discardableResult
-    public static func register(host: URL, in base: URL? = nil) -> [String] {
+    public static func register(host: URL, installed: [String] = [], in base: URL? = nil) -> [String] {
         let manifest: [String: Any] = [
             "name": hostName, "description": "Connects the browser to XDM", "path": host.path, "type": "stdio",
             "allowed_origins": ["chrome-extension://\(extensionID)/"],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return [] }
         let base = base ?? Self.base, files = FileManager.default
-        return folders.compactMap { browser in
-            let folder = base.appendingPathComponent(browser.path, isDirectory: true)
-            guard files.fileExists(atPath: folder.path) else { return nil }
+        return known.compactMap { browser in
+            let folder = base.appendingPathComponent(browser.folder, isDirectory: true)
+            guard installed.contains(browser.name) || files.fileExists(atPath: folder.path) else { return nil }
             let target = folder.appendingPathComponent("NativeMessagingHosts/\(hostName).json")
             if (try? Data(contentsOf: target)) == data { return browser.name }
             do {
@@ -69,8 +81,8 @@ public enum Browsers {
     }
 
     public static func unregister(in base: URL? = nil) {
-        for browser in folders {
-            try? FileManager.default.removeItem(at: (base ?? Self.base).appendingPathComponent("\(browser.path)/NativeMessagingHosts/\(hostName).json"))
+        for browser in known {
+            try? FileManager.default.removeItem(at: (base ?? Self.base).appendingPathComponent("\(browser.folder)/NativeMessagingHosts/\(hostName).json"))
         }
     }
 }
