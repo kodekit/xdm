@@ -73,7 +73,7 @@ when a site asks for a sign-in; *Settings → Videos* turns that off. They are r
 
 ## Build it yourself
 
-Needs Xcode 16 or its command line tools.
+Needs Xcode 26 or its command line tools.
 
 ```bash
 scripts/build-app.sh

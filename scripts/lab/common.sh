@@ -14,5 +14,3 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 since() { perl -MTime::HiRes=time -e 'printf "%.1f s", time - $ARGV[0]' "$1"; }
 # What a process is doing right now, and what it wrote to the system log lately
 look_into() { T 20 sudo -n sample $1 1 -mayDie -file "out/$2.txt" > /dev/null 2>&1; T 30 log show --last 20s --info --predicate 'process == "XDM"' 2>/dev/null | tail -200 | cut -c1-500 > "out/$2-log.txt"; }
-# Whether macOS still draws icons: Chrome and every message box wait for that service
-icons_work() { local l; [ -x out/icons ] || swiftc -O scripts/lab/icons.swift -o out/icons; l=$(T ${1:-8} out/icons 2>&1 | head -2 | tr '\n' ';'); echo "   icons: ${l:0:120}"; [ "${l#*drawn}" != "$l" ]; }

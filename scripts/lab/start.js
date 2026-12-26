@@ -17,7 +17,7 @@ const say = command => { try { return execSync(command, { timeout: 10_000 }).toS
   await until('the app', () => ask(home, { type: 'hello' }).then(r => r.ok, () => false), 25_000);
   console.log(`installing the extension started the app; it answered ${Date.now() - begin} ms after the browser was launched. Version: ${JSON.stringify(await ask(home, { type: 'hello' }))}`);
   await sleep(1500);
-  console.log('windows:', say(`osascript -e 'tell application "System Events" to tell process "XDM" to count windows'`), '| in the Dock:', say(`osascript -e 'tell application "System Events" to get background only of process "XDM"'`));
+  console.log('windows:', say(`osascript -e 'tell application "System Events" to tell process "XDM" to count windows'`), '| only in the menu bar:', say(`osascript -e 'tell application "System Events" to get background only of process "XDM"'`));
   say("pkill -f 'XDM.app/Contents/MacOS/XDM'"); await until('the end', () => !running());
   const page = await browser.context.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);

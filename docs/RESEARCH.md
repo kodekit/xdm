@@ -19,6 +19,11 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   Requests for more than 10 MB at once are slowed down on purpose, so XDM never asks for more there.
 - Requests that share a `URLSession` are put onto one HTTP/2 connection, which would quietly turn "8 connections"
   into one. Every connection of XDM therefore has a session of its own.
+- *Measured* with a server that counts, 40 MB at 5 MB/s per connection: 8.4 s with one connection, 2.8 with four,
+  1.4 with eight, 1.1 with sixteen. The server saw as many connections as asked for, and one more for the lookup.
+- A speed limit cannot rely on `URLSessionTask.suspend()`. *Measured* at a limit of 4 MB/s: a suspended transfer went on
+  receiving, all 400 MB in under a second. If the receiving code waits instead, the limit holds to within a few percent
+  and memory grows by 5 MB. `URLSession` takes that waiting for silence of the server, so XDM keeps its own clock.
 - Many servers limit the number of connections, end them early or have no ranges at all. The engine starts with one
   request, adds connections once ranges have proven to work, splits the stretch that would finish last, and gives
   connections up when a server refuses them.
@@ -56,7 +61,7 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   most 1 MB per message from it. `xdm-host` passes messages on to the running app, or starts it.
 - The background script of an extension is stopped after 30 seconds without work, so nothing important is only in memory.
 - Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
-  *Load unpacked*.
+  *Load unpacked*. The page for it, `chrome://extensions`, can be opened from outside on macOS.
 - Pages must not notice the button or break because of it. It lives in a closed shadow tree and is styled without
   inline style rules, so strict security policies do not matter.
 
