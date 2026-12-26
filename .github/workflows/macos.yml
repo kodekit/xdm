@@ -8,38 +8,39 @@ jobs:
   app:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
     runs-on: macos-26-intel
-    timeout-minutes: 14
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: ffmpeg
         with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
-      - name: Start building FFmpeg on the side
-        run: mkdir -p out && (nohup nice scripts/build-ffmpeg.sh > out/ffmpeg.log 2>&1; echo "exit $?" >> out/ffmpeg.log) > /dev/null 2>&1 &
-      - name: Compile the app
+      - name: Build everything side by side
+        id: build
+        timeout-minutes: 9
         run: |
-          swift build --product XDMApp > out/app.log 2>&1; code=$?
-          grep -E "error:|warning:|Compiling|Build" out/app.log | sort -u | cut -c1-300 | head -150; exit $code
-      - name: Compile the tools and the tests
-        if: always()
-        run: |
-          set -o pipefail
-          (for p in xdm xdm-host xdm-js xdmPackageTests; do swift build --product $p || exit 1; done) > out/tests-build.log 2>&1; code=$?
-          grep -E "error:|warning:|Build" out/tests-build.log | sort -u | cut -c1-300 | head -80; exit $code
+          mkdir -p out
+          (swift build --build-tests --scratch-path .build/tests > out/tests-build.log 2>&1; echo "exit $?" >> out/tests-build.log) &
+          (scripts/build-app.sh > out/bundle.log 2>&1; echo "exit $?" >> out/bundle.log) &
+          wait
+          for f in tests-build bundle; do echo "== $f: $(tail -1 out/$f.log)"; grep -hE "^/.*(error|warning):|^error" out/$f.log | sed 's#.*/xdm/xdm/##' | sort -u | cut -c1-300 | head -60; done
+          tail -4 out/bundle.log; grep -q "exit 0" out/bundle.log
+      - uses: actions/cache/save@v4
+        if: always() && steps.ffmpeg.outputs.cache-hit != 'true'
+        continue-on-error: true
+        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
       - name: Unit tests
         if: always()
-        timeout-minutes: 4
+        timeout-minutes: 3
         run: |
-          for i in $(seq 100); do grep -q "^exit" out/ffmpeg.log && break; sleep 2; done; tail -5 out/ffmpeg.log
-          swift test --skip-build --parallel --num-workers 4 > out/tests.log 2>&1; code=$?
-          grep -E "error:|Fatal|Exited|signal" out/tests.log | cut -c1-400 | head -60; grep -cE "^\[[0-9]+/[0-9]+\] Testing" out/tests.log; tail -2 out/tests.log | cut -c1-300; exit $code
+          swift test --skip-build --scratch-path .build/tests --parallel --num-workers 4 > out/tests.log 2>&1; code=$?
+          grep -E "error:|Fatal|Exited|signal" out/tests.log | sed 's#.*/xdm/xdm/##' | cut -c1-400 | head -60; echo "$(grep -cE "^\[[0-9]+/[0-9]+\] Testing" out/tests.log) tests"; tail -2 out/tests.log | cut -c1-300; exit $code
       - name: Network and site checks with the command line
         if: always()
         timeout-minutes: 3
         run: scripts/lab/network.sh
-      - name: Build the bundle
-        run: scripts/build-app.sh > out/bundle.log 2>&1 || { tail -40 out/bundle.log; exit 1; }; tail -5 out/bundle.log
       - name: The app itself
-        timeout-minutes: 4
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
         run: scripts/lab/app.sh
       - uses: actions/upload-artifact@v4
         if: always()

@@ -336,29 +336,41 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(single.qualities.count, 3)
     }
 
+    /// Puts a stand-in for yt-dlp's release on the server and returns its checksum. `needs` is the size its library must have for it to start.
+    private func release(_ version: String, needs size: Int = 0) async throws -> String {
+        let make = scratch["release"], zip = scratch["r.zip"], library = make.appendingPathComponent("_internal/library")
+        try? FileManager.default.removeItem(at: make)
+        try? FileManager.default.removeItem(at: zip)
+        try FileManager.default.createDirectory(at: library.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/ls"), to: library) // on a Mac it has code for two kinds of processor
+        let script = "#!/bin/sh\n[ $(wc -c < \"$(dirname \"$0\")/_internal/library\") -ge \(size) ] || exit 1\necho \(version)\n"
+        try Data(script.utf8).write(to: make.appendingPathComponent("yt-dlp_macos"))
+        #if os(macOS)
+        let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-c", "-k", make.path, zip.path])
+        #else
+        let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), ["-c", "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])", scratch["r"].path, make.path])
+        #endif
+        XCTAssertEqual(made.status, 0, made.errors)
+        server.file("/r/yt-dlp_macos.zip", try Data(contentsOf: zip))
+        let sum = try Crypto.sha256(ofFile: zip)
+        server.route("/r/SHA2-256SUMS") { $1.send(200, "text/plain", sum + "  yt-dlp_macos.zip\n") }
+        return sum
+    }
+    private func size(_ file: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0 }
+
     func testInstaller() async throws {
         unsetenv("XDM_YTDLP")
-        defer { unsetenv("XDM_YTDLP_RELEASES") }
-        #if os(macOS)
-        throw XCTSkip("needs a real macOS program to unpack; covered by the system test")
-        #else
-        let make = scratch["zip"]
-        try FileManager.default.createDirectory(at: make, withIntermediateDirectories: true)
-        func release(_ version: String) async throws -> String {
-            try Data("#!/bin/sh\necho \(version)\n".utf8).write(to: make.appendingPathComponent("yt-dlp_macos"))
-            let zip = make.appendingPathComponent("r.zip")
-            try? FileManager.default.removeItem(at: zip)
-            let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), ["-c", "import zipfile,sys; zipfile.ZipFile(sys.argv[1],'w').write(sys.argv[2],'yt-dlp_macos')", zip.path, make.appendingPathComponent("yt-dlp_macos").path])
-            XCTAssertEqual(made.status, 0, made.errors)
-            server.file("/r/yt-dlp_macos.zip", try Data(contentsOf: zip))
-            return try Crypto.sha256(ofFile: zip)
-        }
         setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
-        let first = try await release("1.0")
-        server.route("/r/SHA2-256SUMS") { $1.send(200, "text/plain", first + "  yt-dlp_macos.zip\n") }
+        defer { unsetenv("XDM_YTDLP_RELEASES") }
+        _ = try await release("1.0")
         let installer = YTDLPInstaller(home: scratch["tools"])
         let one = try await installer.executable()
         XCTAssertEqual(installer.version, "1.0")
+        #if os(macOS)
+        let library = size(one.deletingLastPathComponent().appendingPathComponent("_internal/library"))
+        XCTAssertGreaterThan(library, 0)
+        XCTAssertLessThan(library, size(URL(fileURLWithPath: "/bin/ls")), "only code for this processor is kept")
+        #endif
         let again = try await installer.executable()
         XCTAssertEqual(again, one)
         XCTAssertEqual(server.count("/r/yt-dlp_macos.zip"), 1)
@@ -372,14 +384,28 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(refused?.kind, .missingTool)
         XCTAssertEqual(installer.version, "1.0")
 
-        let second = try await release("2.0")
-        server.route("/r/SHA2-256SUMS") { $1.send(200, "text/plain", second + "  yt-dlp_macos.zip\n") }
+        // This one only runs untouched.
+        _ = try await release("2.0", needs: size(URL(fileURLWithPath: "/bin/ls")))
         let updated = try await installer.update(force: true)
         XCTAssertTrue(updated)
         XCTAssertEqual(installer.version, "2.0")
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: one.path), "a download may still be using the old one")
         _ = try await installer.update(force: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: one.path))
-        #endif
+    }
+
+    func testTwoProcessesInstallOnlyOnce() async throws {
+        unsetenv("XDM_YTDLP")
+        setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
+        defer { unsetenv("XDM_YTDLP_RELEASES") }
+        _ = try await release("1.0")
+        let home = scratch["tools"]
+        let paths = try await withThrowingTaskGroup(of: URL.self) { group in
+            for _ in 0..<4 { group.addTask { try await YTDLPInstaller(home: home).executable() } }
+            return try await group.reduce(into: Set<URL>()) { $0.insert($1) }
+        }
+        XCTAssertEqual(paths.count, 1)
+        XCTAssertEqual(server.count("/r/yt-dlp_macos.zip"), 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path).filter { $0.hasPrefix("staging") }, [])
     }
 }

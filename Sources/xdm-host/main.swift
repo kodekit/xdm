@@ -5,6 +5,7 @@
 
 #if canImport(Darwin)
 import Darwin
+import MachO // _NSGetExecutablePath
 #else
 import Glibc
 #endif
@@ -50,7 +51,8 @@ func startApp() {
     // XDM.app/Contents/Helpers/xdm-host
     let parts = String(cString: resolved).split(separator: "/").dropLast(3)
     guard let bundle = parts.last, bundle.hasSuffix(".app") else { return }
-    let arguments = ["/usr/bin/open", "-g", "/" + parts.joined(separator: "/"), "--args", "--background"].map { strdup($0) } + [nil]
+    let words: [String] = ["/usr/bin/open", "-g", "/" + parts.joined(separator: "/"), "--args", "--background"]
+    let arguments: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
     // Its output must not end up in the middle of the messages to Chrome.

@@ -87,6 +87,9 @@ public struct Activity: Equatable, Sendable {
     public struct Segment: Equatable, Sendable {
         public var start: Double, filled: Double, end: Double
         public var isActive: Bool
+        public init(start: Double, filled: Double, end: Double, isActive: Bool) {
+            (self.start, self.filled, self.end, self.isActive) = (start, filled, end, isActive)
+        }
     }
     public var received: Int64 = 0
     public var total: Int64?

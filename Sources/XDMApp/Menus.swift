@@ -1,5 +1,5 @@
 import AppKit
-import UserNotifications
+@preconcurrency import UserNotifications
 import XDMCore
 
 /// The menu bar item. Its menu is put together when it opens, so it costs nothing while closed.

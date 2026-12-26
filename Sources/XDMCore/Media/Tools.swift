@@ -77,29 +77,45 @@ public actor YTDLPInstaller {
     public func executable(channel: Channel = .stable) async throws -> URL {
         if let path = ProcessInfo.processInfo.environment["XDM_YTDLP"] { return URL(fileURLWithPath: path) }
         if let installed { return executable(installed) }
-        return try await install(channel: channel)
+        return try await install(channel, isUpdate: false)
     }
 
     /// Looks for a newer version, at most once a day unless forced. Returns true if one was installed.
     @discardableResult
     public func update(channel: Channel = .stable, force: Bool = false) async throws -> Bool {
         guard ProcessInfo.processInfo.environment["XDM_YTDLP"] == nil else { return false }
-        removeOldVersions()
         let before = installed
         if !force, let before, Date().timeIntervalSince(before.checked) < 86_400 { return false }
-        _ = try await install(channel: channel)
+        _ = try await install(channel, isUpdate: true)
         return installed?.hash != before?.hash
     }
 
-    private func install(channel: Channel) async throws -> URL {
+    private func install(_ channel: Channel, isUpdate: Bool) async throws -> URL {
         if let running { return try await running.value }
-        let task = Task { try await fetch(channel) }
+        let task = Task {
+            let lock = try await lock()
+            defer { close(lock) }
+            if !isUpdate, let installed { return executable(installed) } // another process was faster
+            return try await fetch(channel)
+        }
         running = task
         defer { running = nil; state.with { $0 = nil } }
         return try await task.value
     }
 
+    /// The app and the command line share the folder. Only one of them may change it at a time.
+    private func lock() async throws -> Int32 {
+        try Paths.ensurePrivateDirectory(home)
+        let file = open(home.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw XDMError(.disk, "yt-dlp could not be installed: \(String(cString: strerror(errno)))") }
+        while flock(file, LOCK_EX | LOCK_NB) != 0, [EWOULDBLOCK, EINTR].contains(errno) { // some network disks have no locks
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { close(file); throw error }
+        }
+        return file
+    }
+
     private func fetch(_ channel: Channel) async throws -> URL {
+        removeOldVersions()
         let sums: Data
         do {
             sums = try await HTTPFetcher(context: HTTPContext()).fetch(URL(string: channel.releases + "/SHA2-256SUMS")!, limit: 1 << 20).data
@@ -135,16 +151,16 @@ public actor YTDLPInstaller {
             throw XDMError(.missingTool, "The downloaded yt-dlp does not match its published checksum, so it was not installed.")
         }
 
-        let unpacked = staging.appendingPathComponent("unpacked", isDirectory: true)
-        try await Self.unpack(archive, to: unpacked)
-        let program = unpacked.appendingPathComponent(Self.program)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        // Running it once proves that it works here before it replaces anything, and warms up the system's checks.
-        let check = try await Subprocess.run(program, ["--ignore-config", "--version"])
-        let version = check.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard check.status == 0, !version.isEmpty else {
-            throw XDMError(.missingTool, "The new yt-dlp does not run on this Mac. \(check.errors.suffix(200))")
+        let whole = staging.appendingPathComponent("whole", isDirectory: true)
+        try await Self.unpack(archive, to: whole)
+        var working: (folder: URL, version: String)?, problem = ""
+        for candidate in [await Self.slim(whole, to: staging.appendingPathComponent("slim", isDirectory: true)), whole].compactMap({ $0 }) where working == nil {
+            // Running it once proves that it works here before it replaces anything, and warms up the system's checks.
+            let check = try await Subprocess.run(candidate.appendingPathComponent(Self.program), ["--ignore-config", "--version"])
+            let version = check.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if check.status == 0, !version.isEmpty { working = (candidate, version) } else { problem = String(check.errors.suffix(200)) }
         }
+        guard let (unpacked, version) = working else { throw XDMError(.missingTool, "The new yt-dlp does not run on this Mac. \(problem)") }
         let target = home.appendingPathComponent(folder, isDirectory: true)
         try? FileManager.default.removeItem(at: target)
         try FileManager.default.moveItem(at: unpacked, to: target)
@@ -164,20 +180,31 @@ public actor YTDLPInstaller {
     }
 
     private static func unpack(_ archive: URL, to folder: URL) async throws {
-        try Paths.ensurePrivateDirectory(folder)
         #if os(macOS)
-        let whole = folder.deletingLastPathComponent().appendingPathComponent("universal", isDirectory: true)
-        try await check(Subprocess.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, whole.path]))
-        // The release carries code for two kinds of processor; keeping one halves its size on disk.
+        try await check(Subprocess.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-x", "-k", archive.path, folder.path]))
+        #else
+        try await check(Subprocess.run(URL(fileURLWithPath: "/usr/bin/unzip"), ["-q", archive.path, "-d", folder.path]))
+        #endif
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent(program).path)
+    }
+
+    /// The release carries its libraries for two kinds of processor. A copy with just the right ones takes half the
+    /// space. The program itself stays as it is: its data hangs on the half that would be left out.
+    private static func slim(_ whole: URL, to folder: URL) async -> URL? {
+        #if os(macOS)
         #if arch(x86_64)
         let architecture = "x86_64"
         #else
         let architecture = "arm64"
         #endif
-        try await check(Subprocess.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["--arch", architecture, whole.path, folder.path]))
-        try? FileManager.default.removeItem(at: whole)
+        let libraries = "_internal", ditto = URL(fileURLWithPath: "/usr/bin/ditto")
+        for (options, item) in [(["--arch", architecture], libraries), ([], program)] {
+            let result = try? await Subprocess.run(ditto, options + [whole.appendingPathComponent(item).path, folder.appendingPathComponent(item).path])
+            if result?.status != 0 { return nil }
+        }
+        return folder
         #else
-        try await check(Subprocess.run(URL(fileURLWithPath: "/usr/bin/unzip"), ["-q", archive.path, "-d", folder.path]))
+        return nil
         #endif
     }
 
@@ -189,6 +216,6 @@ public actor YTDLPInstaller {
     private func removeOldVersions() {
         guard let current = installed?.folder else { return }
         for item in (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
-        where item.lastPathComponent != current && item.lastPathComponent != record.lastPathComponent { try? FileManager.default.removeItem(at: item) }
+        where ![current, record.lastPathComponent, "lock"].contains(item.lastPathComponent) { try? FileManager.default.removeItem(at: item) }
     }
 }

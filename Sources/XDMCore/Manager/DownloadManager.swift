@@ -6,6 +6,7 @@ public actor DownloadManager {
         public var items: [Item] = []
         public var activities: [UUID: Activity] = [:]
         public var speed: Double { activities.values.reduce(0) { $0 + $1.speed } }
+        public init(items: [Item] = [], activities: [UUID: Activity] = [:]) { (self.items, self.activities) = (items, activities) }
     }
 
     private struct Running {

@@ -24,13 +24,13 @@ ui 'key code 125'; ui 'key code 125'; sleep 0.4; shot selected; ui 'keystroke sp
 
 echo "== add"
 ui 'keystroke "n" using command down'; sleep 0.8; shot add-empty; ui 'keystroke "https://www.facebook.com/watch/?v=647537299265662"'; sleep 6; shot add-found
-ui 'click pop up button 1 of window 1' & sleep 1.5; shot add-qualities; ui 'key code 53'; wait %2 2>/dev/null
+ui 'click pop up button 1 of window 1' & U=$!; sleep 1.5; shot add-qualities; ui 'key code 53'; wait $U
 ui 'key code 53'; sleep 0.5
 echo "== settings"
 ui 'keystroke "," using command down'; sleep 1; shot settings-general
 for pane in Downloads Videos Browser; do ui "click button \"$pane\" of toolbar 1 of window 1"; sleep 0.9; shot "settings-$pane"; done
 ui 'keystroke "w" using command down'
-echo "== menu bar"; ui 'click menu bar item 1 of menu bar 2' & sleep 1.5; shot menubar; ui 'key code 53'; sleep 0.5
+echo "== menu bar"; ui 'click menu bar item 1 of menu bar 2' & U=$!; sleep 1.5; shot menubar; ui 'key code 53'; wait $U
 echo "== dark"; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 1.2; shot dark
 ui 'keystroke "," using command down'; sleep 1; shot dark-settings; ui 'keystroke "w" using command down'; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
 echo "== quit"; ui 'keystroke "q" using command down'; sleep 1; shot quit; ui 'key code 36'; sleep 2; kill -0 $PID 2>/dev/null && echo "STILL RUNNING" || echo "gone"

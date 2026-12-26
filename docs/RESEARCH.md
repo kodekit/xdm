@@ -1,0 +1,80 @@
+# Research
+
+What was found out before and while building XDM, and what followed from it. Everything marked *measured* was
+tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel Core i7-8700B, or in a Linux container.
+
+## Platform: Tahoe on Intel
+
+| Finding | Consequence |
+| --- | --- |
+| macOS 26 is the last macOS for Intel Macs. | The app is built for x86_64. The code also compiles for arm64 (`ARCH=arm64`). |
+| QuickTime Player and Finder previews on Intel Macs cannot show AV1 or VP9. | H.264 with AAC in MP4 is offered first. The other encodings are one click away. |
+| GitHub offers `macos-26-intel`, a Tahoe virtual machine on Intel hardware. | The app is built and tested there, on the kind of processor it is meant for. |
+| macOS may ask the user when an app reads the clipboard without a paste. | XDM never watches the clipboard. ⌘V in the list opens the Add window with the link. |
+| Apps without a paid Apple certificate have to be allowed once under Privacy & Security. | The README explains it. `SIGN_IDENTITY` signs with a certificate if you have one. |
+
+## Speed
+
+- *Measured* on YouTube's servers with ranges of 10 MB: 10.5 MB/s over one connection, 20.7 over four, 37.1 over eight.
+  Requests for more than 10 MB at once are slowed down on purpose, so XDM never asks for more there.
+- Requests that share a `URLSession` are put onto one HTTP/2 connection, which would quietly turn "8 connections"
+  into one. Every connection of XDM therefore has a session of its own.
+- Many servers limit the number of connections, end them early or have no ranges at all. The engine starts with one
+  request, adds connections once ranges have proven to work, splits the stretch that would finish last, and gives
+  connections up when a server refuses them.
+
+## Websites
+
+- **yt-dlp** knows about 1750 kinds of pages and is the only realistic way to keep up with them. Sites change every few weeks, so
+  it is not part of the app but installed and updated by it, checked against the published SHA-256 sums.
+- **YouTube** makes players solve JavaScript puzzles. yt-dlp needs an external JavaScript engine for them and suggests
+  Deno (about 100 MB). It also accepts QuickJS, which is driven by a very small command line. `xdm-js` offers that
+  command line on top of JavaScriptCore, which is part of macOS: 60 KB instead of 100 MB. *Measured* against Node on a
+  real YouTube puzzle: same answers.
+- **The yt-dlp program**: the single-file build unpacks itself at every start. The folder build starts in about a
+  second, so that one is used, reduced to the code for one kind of processor.
+- **Instagram** has sound and picture together up to 720p and separate beyond. **Facebook** has two complete versions
+  (SD, HD) and separate tracks. Both let public videos be read without signing in. If one asks for a sign-in, XDM tries
+  again with the browser's cookies.
+- **YouTube** refuses some networks, mostly data centres, with "confirm you're not a bot". XDM does not try to get
+  around that. At home the browser's sign-in normally helps.
+
+## Streams without a link (HLS, `.m3u8`, `.ts`)
+
+- The playlist's address is often hidden: it has no `.m3u8` ending, works only once, or the page puts the playlist
+  together itself. Watching the network is not enough, so a small script in the page also looks at the text that
+  players read. Only text starting with `#EXTM3U` is of interest to it.
+- Servers often check `Referer`, `User-Agent` and cookies. XDM repeats the request the way the page made it.
+- Pieces may be encrypted with AES-128. The key is meant for any player and is simply loaded. Streams with real copy
+  protection (Widevine, FairPlay, PlayReady, SAMPLE-AES) are recognised and refused.
+- Picture and sound may be cut at different points or start at different times. Tests measure with a flash and a beep
+  that they still fit together afterwards.
+
+## Chrome
+
+- Extensions reach a program on the computer only through *native messaging*. Chrome starts the program and accepts at
+  most 1 MB per message from it. `xdm-host` passes messages on to the running app, or starts it.
+- The background script of an extension is stopped after 30 seconds without work, so nothing important is only in memory.
+- Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
+  *Load unpacked*.
+- Pages must not notice the button or break because of it. It lives in a closed shadow tree and is styled without
+  inline style rules, so strict security policies do not matter.
+
+## FFmpeg
+
+Joining picture and sound and converting to MP3 needs FFmpeg. The usual ready-made build for Intel
+Macs has 82 MB and is under the GPL. `scripts/build-ffmpeg.sh` builds one with only what XDM uses: 5 MB, LGPL, no
+network access.
+
+## Sources
+
+[macOS 26 on GitHub's machines](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/) ·
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [its JavaScript engines](https://github.com/yt-dlp/yt-dlp/wiki/EJS) ·
+[HLS, RFC 8216](https://datatracker.ietf.org/doc/html/rfc8216) ·
+[Native messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) ·
+[Life of a service worker](https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle) ·
+[Removal of --load-extension](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY) ·
+[URLSession and HTTP/2](https://forums.swift.org/t/single-urlsession-for-all-requests-versus-per-request-performance/68002/3) ·
+[Clipboard access on macOS](https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum/default) ·
+[Opening apps from unidentified developers](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac) ·
+[FFmpeg releases](https://ffmpeg.org/releases/) · [ready-made FFmpeg for Intel Macs](https://evermeet.cx/ffmpeg/)
