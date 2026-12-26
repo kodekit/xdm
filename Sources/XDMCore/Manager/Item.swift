@@ -42,6 +42,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     public var added = Date()
     public var finished: Date?
 
+    /// How many lists had to be opened to get to this one. Keeps a page that lists itself from expanding forever.
+    var depth: Int?
     /// Request headers and cookies. Wiped as soon as the download is done.
     var context: HTTPContext
     var token: String?

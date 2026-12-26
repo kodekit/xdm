@@ -178,10 +178,18 @@ struct FormatPicker {
     let duration: Double?
     var preference = Preference.compatible
 
+    /// Formats only yt-dlp can fetch are offered if there is nothing else.
+    init(formats: [MediaFormat], duration: Double?, preference: Preference = .compatible) {
+        let own = formats.filter { $0.transport != .other }
+        self.formats = own.isEmpty ? formats : own
+        self.duration = duration
+        self.preference = preference
+    }
+
     static let mp3BitsPerSecond = 190_000.0
 
     func qualities() -> [Quality] {
-        let videos = formats.filter { $0.hasVideo && $0.transport != .other }
+        let videos = formats.filter(\.hasVideo)
         var rows: [Quality] = [], alternates: [Quality] = []
 
         for (tier, group) in Dictionary(grouping: videos, by: \.tier).sorted(by: { ($0.key ?? 0) > ($1.key ?? 0) }) {
@@ -252,7 +260,7 @@ struct FormatPicker {
 
     // MARK: Audio
 
-    private var audios: [MediaFormat] { formats.filter { !$0.hasVideo && $0.hasAudio && $0.transport != .other } }
+    private var audios: [MediaFormat] { formats.filter { !$0.hasVideo && $0.hasAudio } }
 
     private func bestAudio(_ families: [Codec.Family]) -> MediaFormat? {
         func key(_ f: MediaFormat) -> [Double] {
@@ -278,7 +286,7 @@ struct FormatPicker {
         let source = audio(for: .h264)
         // Without a separate sound track it has to come out of a video, and all of that video must be fetched.
         // A middling one sounds as good as the largest at a fraction of the size.
-        let withSound = formats.filter { $0.hasVideo && $0.hasAudio && $0.transport != .other }.sorted { ($0.tier ?? 0, rate($0)) < ($1.tier ?? 0, rate($1)) }
+        let withSound = formats.filter { $0.hasVideo && $0.hasAudio }.sorted { ($0.tier ?? 0, rate($0)) < ($1.tier ?? 0, rate($1)) }
         let loudest = source ?? withSound.first { ($0.tier ?? 0) >= 480 } ?? withSound.last
         guard let base = loudest else { return [] }
         var rows: [Quality] = []

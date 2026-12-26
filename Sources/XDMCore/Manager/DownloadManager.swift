@@ -195,6 +195,10 @@ public actor DownloadManager {
         defer { changed(); startNext() }
         guard let i = index(id) else { return } // removed meanwhile
         if let last, last.received > 0 { items[i].received = last.received; items[i].total = last.total ?? items[i].total }
+        var result = result
+        if case .success(.several) = result, items[i].depth ?? 0 >= 3 {
+            result = .failure(XDMError(.unsupported, "This page only leads to more lists. Please open one of the videos."))
+        }
         switch result {
         case .success(.finished(let file, let note)):
             items[i].state = .completed
@@ -213,6 +217,7 @@ public actor DownloadManager {
             for entry in info.entries.reversed() {
                 var child = Item(url: entry.url, source: parent.source, title: entry.title, folder: folder, context: parent.context)
                 (child.page, child.playlistIndex, child.thumbnail, child.ytdlpOptions) = (parent.page ?? info.url, entry.index, entry.thumbnail, parent.ytdlpOptions)
+                child.depth = (parent.depth ?? 0) + 1
                 child.state = .queued
                 items.insert(child, at: min(i, items.count))
             }
