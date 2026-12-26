@@ -54,18 +54,33 @@ function settle(id, message, error) {
 
 function settleAll(error) { for (const id of [...waiting.keys()]) settle(id, null, error); }
 
-/** The cookies the browser would send to `url`. The app only uses them if a site insists on a sign-in. */
-export async function cookiesFor(...urls) {
+/** The cookies the browser would send to `urls`. The app gives them to yt-dlp only if a site insists on a sign-in. */
+export const cookiesFor = (...urls) => cookies(urls, () => true);
+
+/** The cookies that go along when `page` loads something from `url`. Other sites get only those meant for that. */
+export const cookiesFrom = (page, url) => cookies([url], isSameSite(page, url) ? () => true : c => c.sameSite === 'no_restriction');
+
+async function cookies(urls, isWanted) {
   const found = new Map();
   for (const url of urls) {
     if (!/^https?:/.test(url ?? '')) continue;
-    for (const c of await chrome.cookies.getAll({ url }).catch(() => [])) {
+    for (const c of (await chrome.cookies.getAll({ url }).catch(() => [])).filter(isWanted)) {
       found.set(`${c.domain}|${c.path}|${c.name}`, {
         name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, hostOnly: c.hostOnly, expires: c.expirationDate,
       });
     }
   }
   return [...found.values()];
+}
+
+/** Close enough without the list of public suffixes: endings such as `co.uk` count as one. */
+export function isSameSite(a, b) {
+  const site = address => {
+    const { hostname } = new URL(address), names = hostname.split('.');
+    if (/^[\d.]+$|:/.test(hostname)) return hostname;
+    return names.slice(names.at(-1).length === 2 && /^(com?|org|net|gov|edu|ac)$/.test(names.at(-2)) ? -3 : -2).join('.');
+  };
+  try { return site(a) === site(b); } catch { return false; }
 }
 
 export function headersFor(page) {

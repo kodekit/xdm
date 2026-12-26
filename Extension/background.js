@@ -3,7 +3,7 @@
 
 import './sites.js';
 import './takeover.js';
-import { ask, cookiesFor, headersFor } from './app.js';
+import { ask, cookiesFor, cookiesFrom, headersFor } from './app.js';
 import { streamsIn, noticed } from './streams.js';
 
 chrome.runtime.onMessage.addListener((message, sender) => {
@@ -61,7 +61,7 @@ async function candidatesFor(query, tab, frame, document) {
     : direct.length ? direct : lists.length ? lists : streams.slice(0, 3);
   if (!chosen.length) return query.all && !query.hasVideo ? [] : [await ofPage(frame)];
   // What the page sent is best. It is not always known, for example if the page itself found the playlist somewhere.
-  const sent = async s => s.headers ? { headers: s.headers } : { headers: headersFor(frame), cookies: await cookiesFor(s.url) };
+  const sent = async s => s.headers ? { headers: s.headers } : { headers: headersFor(frame), cookies: await cookiesFrom(frame, s.url) };
   return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 

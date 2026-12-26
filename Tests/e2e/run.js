@@ -34,6 +34,7 @@ const master = prefix => ['#EXTM3U', `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME=
 const routes = {
   '/hls': () => page('A lesson', video(), `${fromMemory} fetch('/media/fmp4/all.m3u8').then(r => r.text()); fetch('/media/fmp4/picture/index.m3u8?720').then(r => r.text());`),
   '/hidden': () => page('Hidden', video(), `${fromMemory} const x = new XMLHttpRequest(); x.open('GET', '/api/play?id=1'); x.responseType = 'arraybuffer'; x.send();`),
+  '/foreign': () => page('Foreign', video(), `${fromMemory} fetch(location.origin.replace('127.0.0.1', 'localhost') + '/api/foreign').then(r => r.text());`),
   '/built': () => page('Built', video(), `${fromMemory} URL.createObjectURL(new Blob([${JSON.stringify(master('/media/fmp4/'))}]));`),
   '/direct': () => page('Direct', video('src="/media/clip.mp4" controls')),
   '/strict': () => page('Strict', video('src="/media/clip.mp4"')),
@@ -64,6 +65,7 @@ const server = http.createServer((req, res) => {
     used.add(pathname);
     return send(master('/media/fmp4/'), 'text/plain');
   }
+  if (pathname === '/api/foreign') return send(master('/media/fmp4/'), 'text/plain');
   if (pathname === '/get/big.zip') return send(big, 'application/zip', { 'Content-Disposition': 'attachment; filename="big file.zip"' });
   if (pathname === '/get/small.zip') return send(big.subarray(0, 5000), 'application/zip', { 'Content-Disposition': 'attachment' });
   if (pathname === '/once/big.zip') {
@@ -135,6 +137,22 @@ const tests = {
     await arrived('Hidden.mp4');
     const request = seen.findLast(r => r.path.endsWith('/picture/1.m4s'));
     assert.deepEqual([request.headers.referer, request.headers.cookie], [p.url(), 'session=from-browser'], 'also without having seen what the page sent');
+  },
+  async 'cookies of other sites stay out of it'(open) {
+    await context.addCookies([['kept', 'Lax'], ['shared', 'None']].map(([name, sameSite]) => ({ name, value: '1', domain: 'localhost', path: '/', sameSite, secure: sameSite === 'None' })));
+    const p = await open('/foreign');
+    await openMenu(p);
+    await click(p, await find(p, 'row', '360p'));
+    await arrived('Foreign.mp4');
+    const { headers } = seen.findLast(r => r.path.endsWith('/picture/1.m4s'));
+    assert.match(headers.host, /^localhost/);
+    assert.ok(!/kept/.test(headers.cookie ?? ''), headers.cookie);
+  },
+  async 'same site or not'() {
+    const cases = [['https://www.a.com/x', 'https://cdn.a.com', true], ['https://a.com', 'https://b.com', false], ['https://a.co.uk', 'https://b.co.uk', false],
+      ['https://x.a.co.uk', 'https://a.co.uk', true], ['http://10.0.0.1', 'http://127.0.0.1', false], ['http://localhost:1', 'http://localhost:2', true], ['about:blank', 'https://a.com', false]];
+    const { isSameSite } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(root, 'Extension/app.js'), 'utf8')));
+    for (const [a, b, expected] of cases) assert.equal(isSameSite(a, b), expected, `${a} ${b}`);
   },
   async 'playlist put together by the page'(open) {
     const p = await open('/built');
