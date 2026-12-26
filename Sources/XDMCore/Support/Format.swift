@@ -11,7 +11,7 @@ public enum Format {
     }
 
     public static func speed(_ bytesPerSecond: Double) -> String {
-        bytesPerSecond < 1 ? "" : bytes(Int64(bytesPerSecond)) + "/s"
+        bytesPerSecond < 1 ? "" : bytes(Int64(limiting: bytesPerSecond)) + "/s"
     }
 
     public static func duration(_ seconds: Double) -> String {
@@ -25,7 +25,14 @@ public enum Format {
     /// Clock style, for media lengths: 1:02:03.
     public static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds > 0 else { return "" }
-        let s = Int(seconds.rounded())
+        let s = Int(limiting: seconds.rounded())
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+extension FixedWidthInteger {
+    /// For numbers that websites supply. The usual conversion ends the program when one of them is absurd.
+    public init(limiting value: Double) {
+        self.init(clamping: value.isNaN ? 0 : Int64(Swift.min(Swift.max(value, -1e15), 1e15)))
     }
 }

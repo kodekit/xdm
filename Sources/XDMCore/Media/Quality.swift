@@ -106,19 +106,19 @@ struct MediaFormat: Codable, Equatable, Sendable {
         self.order = order
         ext = j["ext"] as? String ?? ""
         proto = j["protocol"] as? String ?? url.scheme ?? ""
-        width = number("width").map { Int($0) }
-        height = number("height").map { Int($0) }
+        width = number("width").map { Int(limiting: $0) }
+        height = number("height").map { Int(limiting: $0) }
         fps = number("fps")
         bitrate = number("tbr")
         videoCodec = j["vcodec"] as? String
         audioCodec = j["acodec"] as? String
-        size = number("filesize").map { Int64($0) }
-        estimatedSize = number("filesize_approx").map { Int64($0) }
+        size = number("filesize").map { Int64(limiting: $0) }
+        estimatedSize = number("filesize_approx").map { Int64(limiting: $0) }
         note = j["format_note"] as? String
         if let range = j["dynamic_range"] as? String { isHDR = range != "SDR" }
         language = j["language"] as? String
-        languagePreference = number("language_preference").map { Int($0) } ?? -1
-        channels = number("audio_channels").map { Int($0) }
+        languagePreference = number("language_preference").map { Int(limiting: $0) } ?? -1
+        channels = number("audio_channels").map { Int(limiting: $0) }
         headers = j["http_headers"] as? [String: String] ?? [:]
         cookies = j["cookies"] as? String
         maximumRequest = ((j["downloader_options"] as? [String: Any])?["http_chunk_size"] as? NSNumber)?.int64Value
@@ -160,14 +160,14 @@ struct MediaFormat: Codable, Equatable, Sendable {
         let short = min(width ?? height, height), long = max(width ?? height, height)
         let size = max(Double(short), width == nil ? 0 : Double(long) * 9 / 16)
         let nearest = [144, 240, 360, 480, 540, 720, 1080, 1440, 2160, 4320].min { abs(Double($0) - size) < abs(Double($1) - size) }!
-        return abs(Double(nearest) - size) <= size * 0.08 ? nearest : Int(size.rounded())
+        return abs(Double(nearest) - size) <= size * 0.08 ? nearest : Int(limiting: size.rounded())
     }
 
     /// Bytes, and whether that is a guess.
     func size(duration: Double?) -> (bytes: Int64, isEstimate: Bool)? {
         if let size { return (size, false) }
         if let estimatedSize { return (estimatedSize, true) }
-        if let bitrate, let duration, duration > 0 { return (Int64(bitrate * 125 * duration), true) }
+        if let bitrate, let duration, duration > 0 { return (Int64(limiting: bitrate * 125 * duration), true) }
         return nil
     }
 }
@@ -297,7 +297,7 @@ struct FormatPicker {
         }
         let forMP3 = source.flatMap { _ in audio(for: .vp9) } ?? base
         rows.append(Quality(id: "mp3:\(forMP3.id)", kind: .audio, label: "MP3", container: "mp3", codecs: "MP3",
-                            bytes: duration.map { Int64($0 * Self.mp3BitsPerSecond / 8) }, isEstimate: true))
+                            bytes: duration.map { Int64(limiting: $0 * Self.mp3BitsPerSecond / 8) }, isEstimate: true))
         return rows
     }
 
@@ -319,7 +319,7 @@ struct FormatPicker {
             if ["hd", "sd"].contains(name) { return name.uppercased() }
             return f.note.flatMap { $0.count <= 20 ? $0 : nil } ?? (f.ext.isEmpty ? "Video" : f.ext.uppercased())
         }
-        return "\(tier)p" + ((f.fps ?? 0) > 32 ? "\(Int(f.fps!.rounded()))" : "") + (f.isHDR ? " HDR" : "")
+        return "\(tier)p" + ((f.fps ?? 0) > 32 ? "\(Int(limiting: f.fps!.rounded()))" : "") + (f.isHDR ? " HDR" : "")
     }
 
     private func container(_ video: MediaFormat, _ sound: MediaFormat?) -> String {

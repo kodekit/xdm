@@ -16,7 +16,7 @@ struct MP4Header: Equatable {
             let at = movie.body.lowerBound, isLong = bytes[at] == 1
             func number(_ offset: Int, _ size: Int) -> Double { bytes[at + offset..<at + offset + size].reduce(0) { $0 * 256 + Double($1) } }
             let scale = number(isLong ? 20 : 12, 4), length = isLong ? number(24, 8) : number(16, 4)
-            if scale > 0, length > 0 { duration = length / scale }
+            if scale > 0, length > 0, length / scale < 1e6 { duration = length / scale } // all ones stand for "unknown"
         }
         for track in contents where track.type == "trak" {
             let parts = Self.boxes(bytes, track.body)

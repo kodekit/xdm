@@ -46,9 +46,13 @@ public struct CookieRecord: Codable, Equatable, Sendable {
         try c.encodeIfPresent(expires, forKey: .expires)
     }
 
-    func matches(_ url: URL, now: Date) -> Bool {
+    func belongs(to url: URL) -> Bool {
         guard let host = url.host?.lowercased() else { return false }
-        guard host == domain || (!hostOnly && host.hasSuffix("." + domain)) else { return false }
+        return host == domain || !hostOnly && host.hasSuffix("." + domain)
+    }
+
+    func matches(_ url: URL, now: Date) -> Bool {
+        guard belongs(to: url) else { return false }
         if secure && url.scheme?.lowercased() != "https" { return false }
         if let expires, expires > 0, expires < now.timeIntervalSince1970 { return false }
         let requestPath = url.path.isEmpty ? "/" : url.path
@@ -121,8 +125,9 @@ public struct CookieJar: Codable, Equatable, Sendable {
         }
         guard fields.keys.contains(where: { $0.lowercased() == "set-cookie" }) else { return }
         for c in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
-            set(CookieRecord(name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.isSecure,
-                             hostOnly: !c.domain.hasPrefix("."), expires: c.expiresDate?.timeIntervalSince1970))
+            let cookie = CookieRecord(name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.isSecure,
+                                      hostOnly: !c.domain.hasPrefix("."), expires: c.expiresDate?.timeIntervalSince1970)
+            if cookie.belongs(to: url) { set(cookie) } // no site may set cookies for another one
         }
     }
 
@@ -139,7 +144,7 @@ public struct CookieJar: Codable, Equatable, Sendable {
             let clean = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: "") }
             lines.append([
                 c.hostOnly ? c.domain : "." + c.domain, c.hostOnly ? "FALSE" : "TRUE", c.path, c.secure ? "TRUE" : "FALSE",
-                String(Int(c.expires ?? 0)), clean(c.name), clean(c.value),
+                String(c.expires.flatMap { Int(exactly: $0.rounded()) } ?? 0), clean(c.name), clean(c.value),
             ].joined(separator: "\t"))
         }
         return lines.joined(separator: "\n") + "\n"

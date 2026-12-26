@@ -232,6 +232,62 @@ final class CryptoTests: XCTestCase {
     }
 }
 
+/// Numbers from websites can be anything, and converting an impossible one the usual way ends the program.
+final class AbsurdNumberTests: XCTestCase {
+    private let page = URL(string: "https://a.example/list.m3u8")!
+
+    func testConversion() {
+        XCTAssertEqual([1.9, -3, .nan, .infinity, -.infinity, 1e300].map { Int64(limiting: $0) }, [1, -3, 0, 1_000_000_000_000_000, -1_000_000_000_000_000, 1_000_000_000_000_000])
+        XCTAssertEqual(Int32(limiting: 1e12), .max)
+        XCTAssertEqual(Format.duration(1e300), "")
+        XCTAssertFalse(Format.clock(1e300).isEmpty)
+        XCTAssertFalse(Format.speed(.infinity).isEmpty)
+    }
+
+    func testPlaylist() throws {
+        let text = """
+        #EXTM3U
+        #EXT-X-TARGETDURATION:1e300
+        #EXT-X-MEDIA-SEQUENCE:9223372036854775807
+        #EXTINF:nan,
+        #EXT-X-BYTERANGE:9223372036854775807@9223372036854775807
+        a.ts
+        #EXTINF:-1,A television channel
+        b.ts
+        #EXTINF:1e300,
+        c.ts
+        #EXTINF:4.5,
+        d.ts
+        """
+        guard case .media(let media) = try M3U8.parse(text, url: page) else { return XCTFail("not a media playlist") }
+        XCTAssertEqual(media.segments.map(\.duration), [0, 0, 0, 4.5])
+        XCTAssertEqual(media.targetDuration, 6)
+        XCTAssertNil(media.segments[0].range)
+    }
+
+    func testFormats() throws {
+        let values: [String: Any] = ["format_id": "1", "url": "https://a.example/1.mp4", "ext": "mp4", "protocol": "https", "height": 1e300, "width": -1e300, "fps": 1e300,
+                                     "tbr": 1e300, "vcodec": "avc1", "acodec": "mp4a", "language_preference": 1e300, "audio_channels": 1e300]
+        for more in [[:], ["filesize": 1e300], ["filesize_approx": -1e300]] {
+            let format = try XCTUnwrap(MediaFormat(values.merging(more) { $1 }, order: 0))
+            XCTAssertFalse(FormatPicker(formats: [format], duration: 1e300).qualities().isEmpty)
+        }
+    }
+
+    func testServersAndCookies() throws {
+        func answer(_ headers: [String: String]) -> HTTPURLResponse { HTTPURLResponse(url: page, statusCode: 206, httpVersion: nil, headerFields: headers)! }
+        XCTAssertNil(answer(["Content-Range": "bytes 0-9223372036854775807/10"]).contentRange)
+        XCTAssertNil(answer(["Retry-After": "nan"]).retryAfter)
+        XCTAssertEqual(answer(["Retry-After": "inf"]).retryAfter, 60)
+        var jar = CookieJar([CookieRecord(name: "a", value: "1", domain: "a.example", expires: 1e300), CookieRecord(name: "b", value: "2", domain: "a.example", expires: .nan)])
+        XCTAssertEqual(jar.netscapeFile().components(separatedBy: "\t0\t").count, 3)
+        jar.absorb(answer(["Set-Cookie": "own=1; Path=/"]))
+        jar.absorb(answer(["Set-Cookie": "foreign=1; Domain=bank.example; Path=/"]))
+        XCTAssertEqual(jar.header(for: URL(string: "https://a.example/")!)?.contains("own=1"), true)
+        XCTAssertNil(jar.header(for: URL(string: "https://bank.example/")!), "no site may set cookies for another one")
+    }
+}
+
 final class TextTests: XCTestCase {
     func testLinksInText() {
         func links(_ text: String) -> [String] { Links.find(in: text).map(\.absoluteString) }

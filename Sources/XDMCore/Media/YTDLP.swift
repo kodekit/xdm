@@ -114,12 +114,12 @@ struct YTDLP {
                     s.files.append(String(fields[0].dropFirst(5)))
                 } else if fields[0] == "processing" {
                     s.progress.isProcessing = true
-                } else if fields.count >= 5, let received = Double(fields[0]) {
+                } else if fields.count >= 5, let received = Double(fields[0]).map({ Int64(limiting: $0) }) {
                     // Picture and sound are fetched one after the other; keep the count from jumping back.
-                    if Int64(received) < s.progress.received - s.finished { s.finished = s.progress.received }
+                    if received < s.progress.received - s.finished { s.finished = s.progress.received }
                     s.progress.isProcessing = false
-                    s.progress.received = s.finished + Int64(received)
-                    s.progress.total = (Double(fields[1]) ?? Double(fields[2])).map { s.finished + Int64($0) }
+                    s.progress.received = s.finished + received
+                    s.progress.total = (Double(fields[1]) ?? Double(fields[2])).map { s.finished + Int64(limiting: $0) }
                     s.progress.fragment = Int(fields[3])
                     s.progress.fragments = Int(fields[4])
                 }

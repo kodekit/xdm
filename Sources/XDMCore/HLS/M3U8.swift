@@ -133,11 +133,11 @@ public enum M3U8: Equatable, Sendable {
 
             switch tag {
             case "#EXTINF":
-                duration = Double(value.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)) ?? 0
+                duration = Self.seconds(value.prefix { $0 != "," }.trimmingCharacters(in: .whitespaces)) ?? 0
             case "#EXT-X-TARGETDURATION":
-                media.targetDuration = Double(value) ?? media.targetDuration
+                media.targetDuration = Self.seconds(value) ?? media.targetDuration
             case "#EXT-X-MEDIA-SEQUENCE":
-                sequence = Int64(value) ?? 0
+                sequence = min(max(0, Int64(value) ?? 0), 1 << 50)
             case "#EXT-X-ENDLIST":
                 media.isComplete = true
             case "#EXT-X-DISCONTINUITY":
@@ -215,6 +215,10 @@ public enum M3U8: Equatable, Sendable {
             guard method == "AES-128" else { obstacle = obstacle ?? .unsupported(method); return }
             guard let url = resolve(a["URI"]) else { throw XDMError(.invalid, "The playlist's encryption key has no address.") }
             key = Key(url: url, iv: a["IV"].flatMap(Data.init(hex:)))
+        }
+
+        private static func seconds(_ text: String) -> Double? {
+            Double(text).flatMap { $0 >= 0 && $0 < 86_400 ? $0 : nil }
         }
 
         /// Reads `length[@offset]`. Without an offset, a segment follows on from the previous one in the same file.

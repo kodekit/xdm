@@ -420,7 +420,7 @@ public final class StreamDownload: @unchecked Sendable {
         let (text, live) = state.with { s -> (String, Bool) in
             let included = s.pieces.indices.filter { !isComplete || s.done.contains($0) }
             let longest = s.pieces.map(\.duration).max() ?? 0
-            var text = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:\(max(1, Int(longest.rounded(.up))))\n"
+            var text = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:\(max(1, Int(limiting: longest.rounded(.up))))\n"
             if s.progress.isLive { text += Self.recordingMark + "\n" }
             text += entries(included, in: s)
             return (text, s.progress.isLive)
@@ -559,7 +559,7 @@ public final class StreamDownload: @unchecked Sendable {
             let share = whole > 0 ? min(1, s.doneSeconds / whole) : Double(s.done.count) / Double(s.pieces.count)
             s.progress.fraction = share
             guard share > 0 else { return }
-            s.progress.total = max(s.progress.received, Int64(Double(s.doneBytes) / share))
+            s.progress.total = max(s.progress.received, Int64(limiting: Double(s.doneBytes) / share))
         }
     }
 }

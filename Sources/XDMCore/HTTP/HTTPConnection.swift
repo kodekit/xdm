@@ -288,7 +288,7 @@ struct HTTPStatusError: Error, Equatable {
 extension HTTPURLResponse {
     func header(_ name: String) -> String? { value(forHTTPHeaderField: name) }
 
-    var retryAfter: TimeInterval? { header("Retry-After").flatMap(Double.init).map { min(max($0, 0), 60) } }
+    var retryAfter: TimeInterval? { header("Retry-After").flatMap(Double.init).flatMap { $0 >= 0 ? min($0, 60) : nil } }
 
     var isIdentityEncoded: Bool {
         guard let encoding = header("Content-Encoding")?.trimmingCharacters(in: .whitespaces).lowercased() else { return true }
@@ -301,7 +301,7 @@ extension HTTPURLResponse {
         let parts = value.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: " =")).split(separator: "/")
         guard parts.count == 2 else { return nil }
         let bounds = parts[0].split(separator: "-").compactMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
-        guard bounds.count == 2, bounds[0] <= bounds[1] else { return nil }
+        guard bounds.count == 2, bounds[0] <= bounds[1], bounds[1] < .max else { return nil }
         return (bounds[0], bounds[1], Int64(parts[1].trimmingCharacters(in: .whitespaces)))
     }
 }
