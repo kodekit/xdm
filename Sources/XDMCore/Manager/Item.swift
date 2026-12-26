@@ -13,6 +13,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         case file
         /// The address is a page or stream to choose a quality from.
         case media(Want)
+        /// Not known yet. Becomes one of the others once the download starts.
+        case link
     }
 
     public let id: UUID
@@ -52,10 +54,13 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         id = UUID()
         self.url = url
         self.source = source
-        self.title = title ?? Filename.suggested(disposition: nil, url: url, mimeType: nil)
+        self.title = title ?? (source == .file ? Filename.suggested(disposition: nil, url: url, mimeType: nil) : Self.placeholder(for: url))
         self.folder = folder
         self.context = context
     }
+
+    /// Stands in for the title of a page until it is known.
+    static func placeholder(for url: URL) -> String { "\(url.host ?? "")\(url.path)" }
 
     public var category: Category {
         if let file { return Category(filename: file.lastPathComponent) }

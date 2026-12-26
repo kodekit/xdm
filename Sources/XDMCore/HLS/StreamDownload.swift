@@ -166,6 +166,7 @@ public final class StreamDownload: @unchecked Sendable {
     }
 
     static func fetchPlaylist(_ url: URL, with fetcher: HTTPFetcher) async throws -> M3U8 {
+        if let inline = dataURL(url) { return try M3U8.parse(String(decoding: inline, as: UTF8.self), url: url) }
         var attempt = 0
         while true {
             do {

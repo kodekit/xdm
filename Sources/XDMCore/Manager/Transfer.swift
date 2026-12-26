@@ -12,6 +12,7 @@ final class Transfer: @unchecked Sendable {
     /// Facts that become known along the way and belong in the list.
     enum Event: Sendable {
         case looking, downloading, finishing
+        case recognised(Item.Source)
         case resolved(MediaInfo, Quality)
         case described(name: String, total: Int64?)
     }
@@ -45,6 +46,12 @@ final class Transfer: @unchecked Sendable {
         switch item.source {
         case .file: outcome = try await file(in: work)
         case .media(let want): outcome = try await media(want, in: work)
+        case .link:
+            await report(.looking)
+            let source: Item.Source
+            if case .file = try await prober.look(lookup, options: settings.probing) { source = .file } else { source = .media(Want()) }
+            await report(.recognised(source))
+            if case .media(let want) = source { outcome = try await media(want, in: work) } else { outcome = try await file(in: work) }
         }
         try? FileManager.default.removeItem(at: work)
         return outcome
@@ -101,11 +108,15 @@ final class Transfer: @unchecked Sendable {
         return try await external(want, details, options: YTDLP.split(options), in: work)
     }
 
+    private var lookup: Lookup {
+        var lookup = Lookup(url: item.url, context: item.context, page: item.page, title: item.title == Item.placeholder(for: item.url) ? nil : item.title)
+        lookup.playlistIndex = item.playlistIndex
+        return lookup
+    }
+
     private func lookUp(_ want: Want, fresh: Bool) async throws -> Details {
         if !fresh, let token = item.token, let known = await prober.details(token), known.created > Date().addingTimeInterval(-4 * 3600) { return known }
         await report(.looking)
-        var lookup = Lookup(url: item.url, context: item.context, page: item.page, title: item.title)
-        lookup.playlistIndex = item.playlistIndex
         return try await prober.media(lookup, options: settings.probing, fresh: fresh)
     }
 
@@ -150,8 +161,8 @@ final class Transfer: @unchecked Sendable {
     private static func partFile(_ format: MediaFormat, in work: URL) -> URL { work.appendingPathComponent(Filename.sanitize("track-" + format.id)) }
 
     private func part(_ format: MediaFormat, _ connections: Int, _ details: Details, in work: URL) -> Part {
-        var context = HTTPContext(headers: format.headers.isEmpty ? details.lookup.context.headers : format.headers)
-        if let cookies = format.cookies { context.jar.add(ytdlp: cookies) } else if format.headers.isEmpty { context.jar = details.lookup.context.jar }
+        var context = format.headers.isEmpty ? details.lookup.context : HTTPContext(headers: format.headers)
+        if let cookies = format.cookies { context.jar.add(ytdlp: cookies) }
         let target = Self.partFile(format, in: work)
         switch format.transport {
         case .hls: return .stream(StreamDownload(source: .playlist(format.url), context: context, folder: target, connections: connections, limiter: limiter))

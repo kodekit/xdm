@@ -1,0 +1,209 @@
+import XCTest
+@testable import XDMCore
+
+final class BridgeTests: XCTestCase {
+    private var web: TestServer!
+    private var scratch: Scratch!
+    private var fake: FakeYTDLP!
+    private var manager: DownloadManager!
+    private var bridge: BridgeServer!
+
+    override func setUp() async throws {
+        Watchdog.start(for: name)
+        (web, scratch) = (TestServer(), Scratch())
+        fake = FakeYTDLP(scratch)
+        var settings = Settings()
+        settings.folder = scratch["downloads"]
+        let manager = DownloadManager(settings: settings, store: Paths.store, prober: Prober(folder: scratch["lookups"]))
+        self.manager = manager
+        bridge = BridgeServer { await manager.answer($0) }
+        try bridge.start()
+    }
+    override func tearDown() async throws {
+        bridge.stop()
+        await manager.shutDown()
+        Watchdog.stop()
+    }
+
+    private func ask(_ request: BridgeRequest) throws -> BridgeReply { try XCTUnwrap(BridgeClient()).send(request) }
+    private func finished() async throws -> Item {
+        while manager.snapshot.items.isEmpty || manager.snapshot.items.contains(where: { $0.state != .completed && $0.state != .failed }) { try await Task.sleep(nanoseconds: 20_000_000) }
+        return manager.snapshot.items[0]
+    }
+
+    func testHello() throws {
+        let reply = try ask(BridgeRequest(.hello, id: 7))
+        XCTAssertEqual(reply.id, 7)
+        XCTAssertTrue(reply.ok)
+        XCTAssertEqual(reply.options, .init(takesOverDownloads: true, minimumTakeover: 1_000_000, usesBrowserSession: true))
+    }
+
+    func testOnlyOneAppListens() throws {
+        XCTAssertThrowsError(try BridgeServer { _ in BridgeReply() }.start()) { XCTAssertTrue($0.localizedDescription.contains("already running")) }
+        bridge.stop()
+        XCTAssertNil(try BridgeClient())
+        try Data().write(to: Paths.socket) // what a crash leaves behind
+        try bridge.start()
+        XCTAssertTrue(try ask(BridgeRequest(.hello)).ok)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: Paths.socket.path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: Paths.home.path)[.posixPermissions] as? Int, 0o700)
+    }
+
+    func testNonsenseIsAnsweredNotFatal() throws {
+        let fd = try XCTUnwrap(Frame.connect(to: Paths.socket))
+        defer { close(fd) }
+        for text in ["{", "[]", #"{"id":3,"type":"exec","command":"rm"}"#, #"{"id":4,"type":"look"}"#, #"{"id":5,"type":"look","url":"file:///etc/passwd"}"#] {
+            Frame.write(Data(text.utf8), to: fd)
+            let reply = try JSONDecoder().decode(BridgeReply.self, from: XCTUnwrap(Frame.read(from: fd)))
+            XCTAssertFalse(reply.ok)
+            XCTAssertFalse(reply.error!.message.isEmpty)
+        }
+        // A length no message has.
+        var huge = UInt32.max
+        _ = withUnsafeBytes(of: &huge) { send(fd, $0.baseAddress!, 4, 0) }
+        XCTAssertNil(Frame.read(from: fd), "the connection is closed")
+        XCTAssertTrue(try ask(BridgeRequest(.hello)).ok, "others are not affected")
+    }
+
+    func testLookThenAdd() async throws {
+        let clip = try Data(contentsOf: fixture("media/clip.mp4"))
+        web.file("/v", clip)
+        web.route("/watch") { $1.send(200, "text/html", "<html>") }
+        fake.answer(json: ["title": "Holiday", "webpage_url": web.url("/watch").absoluteString, "duration": 6, "formats": [
+            ["format_id": "hd", "ext": "mp4", "protocol": "https", "url": web.url("/v").absoluteString, "vcodec": "avc1", "acodec": "mp4a.40.2", "height": 720, "filesize": clip.count],
+            ["format_id": "sd", "ext": "mp4", "protocol": "https", "url": web.url("/v").absoluteString, "vcodec": "avc1", "acodec": "mp4a.40.2", "height": 360, "filesize": clip.count]]])
+        var look = BridgeRequest(.look, id: 1, url: web.url("/watch"))
+        look.cookies = [CookieRecord(name: "a", value: "b", domain: "127.0.0.1")]
+        let found = try ask(look), media = try XCTUnwrap(found.media)
+        XCTAssertEqual(media.qualities.prefix(2).map(\.label), ["720p", "360p"])
+
+        var add = BridgeRequest(.add, id: 2, url: look.url)
+        add.token = media.token
+        add.want = Want(id: "sd")
+        XCTAssertNotNil(try ask(add).item)
+        let item = try await finished()
+        XCTAssertEqual(item.state, .completed, item.error ?? "")
+        XCTAssertEqual(item.quality?.id, "sd")
+        XCTAssertEqual(item.file?.lastPathComponent, "Holiday.mp4")
+        XCTAssertEqual(fake.calls.count, 1, "the lookup is not repeated")
+        XCTAssertFalse(fake.calls[0].contains("--cookies"), "nobody asked for a sign-in")
+    }
+
+    func testTakesOverADownload() async throws {
+        let data = sampleData(300_000)
+        web.file("/real", data)
+        web.route("/once") { r, a in r.number == 1 ? a.send(200, [:], data) : a.send(200, "text/html", "<html>Already used") }
+        var add = BridgeRequest(.add, url: web.url("/real"))
+        add.size = 300_000
+        add.name = "../../Ünï: x.zip"
+        XCTAssertTrue(try ask(add).ok)
+        let item = try await finished()
+        XCTAssertEqual(item.file?.lastPathComponent, "-..-Ünï- x.zip")
+        XCTAssertEqual(item.file?.deletingLastPathComponent().path, scratch["downloads"].path)
+
+        // The wrong size, a link that worked only once, and one the browser was redirected from.
+        add.size = 299_999
+        XCTAssertFalse(try ask(add).ok)
+        _ = try Data(contentsOf: web.url("/once"))
+        add = BridgeRequest(.add, url: web.url("/once"))
+        add.size = 300_000
+        XCTAssertFalse(try ask(add).ok)
+        add.alternative = web.url("/real")
+        XCTAssertTrue(try ask(add).ok)
+    }
+
+    /// Links sent without further details find out for themselves what they are.
+    func testAnyLink() async throws {
+        web.file("/x.zip", sampleData(1000))
+        XCTAssertTrue(try ask(BridgeRequest(.add, url: web.url("/x.zip"))).ok)
+        let file = try await finished()
+        XCTAssertEqual(file.state, .completed)
+        XCTAssertEqual(file.source, .file)
+        await manager.clearFinished()
+        web.route("/page") { $1.send(200, "text/html", "<html>") }
+        fake.answer("echo 'ERROR: Unsupported URL: x' >&2; exit 1")
+        XCTAssertTrue(try ask(BridgeRequest(.add, url: web.url("/page"))).ok)
+        let page = try await finished()
+        XCTAssertEqual(page.state, .failed)
+        XCTAssertEqual(page.source, .link, "trying again starts from scratch")
+        let status = try XCTUnwrap(ask(BridgeRequest(.status)).status)
+        XCTAssertEqual(status.active, 0)
+        XCTAssertEqual(status.recent.map(\.state), [.failed])
+    }
+
+    /// A playlist assembled inside the page, passed along as a `data:` link.
+    func testInlinePlaylist() async throws {
+        let list = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n\(web.url("/0.ts"))\n#EXTINF:2,\n\(web.url("/1.ts"))\n#EXT-X-ENDLIST\n"
+        for n in 0...1 { web.file("/\(n).ts", try Data(contentsOf: fixture("media/ts/\(n).ts"))) }
+        let url = URL(string: "data:application/vnd.apple.mpegurl;base64," + Data(list.utf8).base64EncodedString())!
+        var look = BridgeRequest(.look, url: url)
+        look.title = "Lesson 1"
+        look.page = URL(string: "https://school.example/1")
+        let media = try XCTUnwrap(ask(look).media)
+        XCTAssertEqual(media.title, "Lesson 1")
+        XCTAssertEqual(media.site, "school.example")
+        var add = look
+        (add.type, add.token, add.want) = (.add, media.token, Want(id: media.qualities[0].id))
+        XCTAssertTrue(try ask(add).ok)
+        let item = try await finished()
+        XCTAssertEqual(item.state, .completed, item.error ?? "")
+        XCTAssertEqual(item.url.absoluteString, "https://school.example/1", "the playlist itself is not kept")
+    }
+
+    /// The program Chrome starts, end to end, including waiting for an app that is just starting.
+    func testHostProgram() async throws {
+        let program = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("xdm-host")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: program.path), "not built")
+        bridge.stop()
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = program
+        process.environment = ["XDM_HOME": Paths.home.path]
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        func frame(_ text: String) -> Data { withUnsafeBytes(of: UInt32(text.utf8.count).littleEndian) { Data($0) } + Data(text.utf8) }
+        input.fileHandleForWriting.write(frame(#"{"id":1,"type":"hello"}"#))
+        try await Task.sleep(nanoseconds: 500_000_000)
+        try bridge.start()
+        func reply() -> BridgeReply? {
+            let head = output.fileHandleForReading.readData(ofLength: 4)
+            guard head.count == 4 else { return nil }
+            let length = head.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
+            return try? JSONDecoder().decode(BridgeReply.self, from: output.fileHandleForReading.readData(ofLength: length))
+        }
+        XCTAssertEqual(reply()?.id, 1)
+        // Larger than any buffer on the way.
+        input.fileHandleForWriting.write(frame(#"{"id":2,"type":"hello","title":""# + String(repeating: "x", count: 1_000_000) + "\"}"))
+        XCTAssertEqual(reply()?.id, 2)
+        // It must not outlive the browser.
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
+    func testRegistersWithInstalledBrowsersOnly() throws {
+        let base = scratch["Library"], chrome = Browsers.folders[0]
+        try FileManager.default.createDirectory(at: base.appendingPathComponent(chrome.path), withIntermediateDirectories: true)
+        XCTAssertEqual(Browsers.register(host: URL(fileURLWithPath: "/Applications/XDM.app/Contents/MacOS/xdm-host"), in: base), [chrome.name])
+        let file = base.appendingPathComponent(chrome.path + "/NativeMessagingHosts/com.kodekit.xdm.json")
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        XCTAssertEqual(json["path"] as? String, "/Applications/XDM.app/Contents/MacOS/xdm-host")
+        XCTAssertEqual(json["allowed_origins"] as? [String], ["chrome-extension://calnkgodbbfhkomkpfcnbaoconciehdb/"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: base.appendingPathComponent(Browsers.folders[1].path).path))
+        Browsers.unregister(in: base)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testSignInHeadersStayHome() throws {
+        var request = BridgeRequest(.look, url: URL(string: "https://a.example/list.m3u8"))
+        request.headers = ["Authorization": "Bearer x", "Cookie": "s=1", "Referer": "https://p.example/", "Range": "bytes=0-"]
+        let context = try request.lookup().context
+        let home = context.request(for: URL(string: "https://a.example/1.ts")!), away = context.request(for: URL(string: "https://cdn.example/1.ts")!)
+        XCTAssertEqual(home.value(forHTTPHeaderField: "Authorization"), "Bearer x")
+        XCTAssertEqual(home.value(forHTTPHeaderField: "Cookie"), "s=1")
+        XCTAssertNil(home.value(forHTTPHeaderField: "Range"))
+        XCTAssertNil(away.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertNil(away.value(forHTTPHeaderField: "Cookie"))
+        XCTAssertEqual(away.value(forHTTPHeaderField: "Referer"), "https://p.example/")
+    }
+}

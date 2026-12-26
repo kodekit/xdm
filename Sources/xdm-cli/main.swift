@@ -6,6 +6,7 @@ import XDMCore
 let usage = """
 usage: xdm look <link>                 show what a link offers
        xdm get <link> [options]        download it here and now
+       xdm add <link> ...              hand links to the running app
        xdm update                      install or update yt-dlp
 
 options for get:
@@ -100,6 +101,29 @@ case "look", "get":
             try? FileManager.default.removeItem(at: store)
             exit(now.items.contains { $0.state == .failed } ? 1 : 0)
         }
+    } catch { fail(error.localizedDescription) }
+case "add":
+    do {
+        guard let app = try BridgeClient() else { fail("XDM is not running.") }
+        guard !arguments.isEmpty else { fail(usage) }
+        for link in arguments {
+            guard let url = URL(string: link), url.scheme != nil else { fail("Not a link: \(link)") }
+            let reply = try app.send(BridgeRequest(.add, url: url))
+            if let error = reply.error { fail(error.message) }
+        }
+    } catch { fail(error.localizedDescription) }
+case "serve": // the app without its window, for tests
+    do {
+        let manager = DownloadManager()
+        let server = BridgeServer { await manager.answer($0) }
+        try server.start()
+        signal(SIGTERM, SIG_IGN)
+        let stop = DispatchSource.makeSignalSource(signal: SIGTERM)
+        stop.setEventHandler {
+            Task { server.stop(); await manager.shutDown(); exit(0) }
+        }
+        stop.resume()
+        while true { try await Task.sleep(nanoseconds: 1_000_000_000_000) }
     } catch { fail(error.localizedDescription) }
 case "update":
     do {

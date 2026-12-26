@@ -157,7 +157,7 @@ public actor DownloadManager {
 
     private func start(_ item: Item) {
         guard let i = index(item.id) else { return }
-        if case .media = item.source { items[i].state = .looking } else { items[i].state = .downloading }
+        items[i].state = item.source == .file ? .downloading : .looking
         let transfer = Transfer(items[i], settings: settings, prober: prober, limiter: limiter) { [weak self] event in await self?.handle(event, item.id) }
         running[item.id] = Running(transfer: transfer)
         running[item.id]?.task = Task { [weak self] in
@@ -174,6 +174,7 @@ public actor DownloadManager {
         case .looking: items[i].state = .looking
         case .downloading: items[i].state = .downloading
         case .finishing: items[i].state = .finishing
+        case .recognised(let source): items[i].source = source
         case .resolved(let info, let quality):
             items[i].title = info.title
             items[i].quality = quality
@@ -206,6 +207,7 @@ public actor DownloadManager {
             items[i].note = note
             items[i].finished = Date()
             items[i].context = HTTPContext() // no reason to keep cookies any longer
+            if Prober.isInlinePlaylist(items[i].url), let page = items[i].page { items[i].url = page }
             items[i].token = nil
             let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
             items[i].total = size ?? items[i].total

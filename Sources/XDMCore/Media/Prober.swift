@@ -71,7 +71,7 @@ public actor Prober {
 
     public func look(_ lookup: Lookup, options: Options = Options()) async throws -> Found {
         if !Self.isMediaPage(lookup.url), !Self.isPlaylist(lookup.url) {
-            if let file = try await Self.file(at: lookup) { return file }
+            if let file = try await Self.file(at: lookup) { return .file(file) }
         }
         return .media(try await media(lookup, options: options).info)
     }
@@ -102,7 +102,10 @@ public actor Prober {
 
     // MARK: Files
 
-    static func isPlaylist(_ url: URL) -> Bool { ["m3u8", "m3u"].contains(url.pathExtension.lowercased()) }
+    static func isPlaylist(_ url: URL) -> Bool { ["m3u8", "m3u"].contains(url.pathExtension.lowercased()) || isInlinePlaylist(url) }
+
+    /// Some players put a playlist together in the page, so it has no address at all. The extension sends it as a `data:` link.
+    static func isInlinePlaylist(_ url: URL) -> Bool { url.scheme?.lowercased() == "data" && url.absoluteString.prefix(60).lowercased().contains("mpegurl") }
 
     /// Sites where the address of a page never is the file itself, so asking the server first would be a waste.
     static func isMediaPage(_ url: URL) -> Bool {
@@ -112,7 +115,7 @@ public actor Prober {
     }
 
     /// Asks the server what `lookup` is. Nil if it is a web page or a stream.
-    private static func file(at lookup: Lookup) async throws -> Found? {
+    static func file(at lookup: Lookup) async throws -> HTTPDownload.Info? {
         let fetcher = HTTPFetcher(context: lookup.context)
         let response: HTTPURLResponse, head: Data
         do {
@@ -123,13 +126,13 @@ public actor Prober {
                 if [401, 403, 429, 503].contains(error.status), Category(filename: lookup.url.lastPathComponent) == .other { return nil }
                 throw HTTPDownload.describe(error)
             }
-            return .file(.init(url: lookup.url, filename: Filename.suggested(disposition: nil, url: lookup.url, mimeType: nil), mimeType: nil, total: nil, resumable: false))
+            return .init(url: lookup.url, filename: Filename.suggested(disposition: nil, url: lookup.url, mimeType: nil), mimeType: nil, total: nil, resumable: false)
         } catch let error as URLError where error.code != .cancelled { throw HTTPDownload.describe(error) }
         let mime = response.mimeType?.lowercased()
         if mime == "text/html" || mime == "application/xhtml+xml" || mime?.contains("mpegurl") == true || mime == "application/dash+xml" || M3U8.looksLikePlaylist(head) { return nil }
         let total = response.statusCode == 206 ? response.contentRange?.total : response.expectedContentLength > 0 ? response.expectedContentLength : nil
-        return .file(.init(url: lookup.url, filename: Filename.suggested(disposition: response.header("Content-Disposition"), url: response.url ?? lookup.url, mimeType: mime),
-                           mimeType: mime, total: total, resumable: response.statusCode == 206))
+        return .init(url: lookup.url, filename: Filename.suggested(disposition: response.header("Content-Disposition"), url: response.url ?? lookup.url, mimeType: mime),
+                     mimeType: mime, total: total, resumable: response.statusCode == 206)
     }
 
     // MARK: HLS
@@ -172,7 +175,8 @@ public actor Prober {
         }
         if media?.protection == .drm { throw StreamDownload.drmError }
         let length = media.flatMap { $0.isComplete ? $0.duration : nil }
-        var info = MediaInfo(token: UUID().uuidString, url: lookup.url, title: lookup.title ?? lookup.url.deletingPathExtension().lastPathComponent, site: site, duration: length)
+        let name = Self.isInlinePlaylist(lookup.url) ? "Video" : lookup.url.deletingPathExtension().lastPathComponent
+        var info = MediaInfo(token: UUID().uuidString, url: lookup.url, title: lookup.title ?? name, site: site, duration: length)
         info.isLive = media.map { !$0.isComplete } ?? false
         info.qualities = FormatPicker(formats: formats, duration: length, preference: options.preference).qualities()
         return Details(info: info, formats: formats, lookup: lookup, created: Date())

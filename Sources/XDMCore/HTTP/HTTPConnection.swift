@@ -4,6 +4,8 @@ import Foundation
 public struct HTTPContext: Codable, Equatable, Sendable {
     public var headers: [String: String]
     public var jar: CookieJar
+    /// The site the headers were captured for. A sign-in header is not sent to any other.
+    public var host: String?
 
     public init(headers: [String: String] = [:], jar: CookieJar = CookieJar()) {
         // These are owned by the transport or by the jar; copying the browser's would break ranges or leak cookies.
@@ -26,7 +28,8 @@ public struct HTTPContext: Codable, Equatable, Sendable {
             target = parts.url ?? url
         }
         var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let isHome = host == nil || host == target.host?.lowercased()
+        for (name, value) in headers where isHome || name.lowercased() != "authorization" { request.setValue(value, forHTTPHeaderField: name) }
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
             request.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
         }
