@@ -11,5 +11,5 @@ echo "== as downloaded"; mark 0081; (T 25 open "$A"; echo "   open: $?") & sleep
 echo "== allowed, but not moved to Applications by hand"; mark 00c1; T 15 open "$A"; seen; shot allowed-00c1; clean
 echo "== allowed and moved"; mark 01c1; T 15 open "$A"; seen; shot allowed-01c1; clean
 echo "== from the disk image"; T 20 hdiutil attach -quiet -nobrowse build/XDM.dmg; T 15 open /Volumes/XDM/XDM.app; seen; shot diskimage; clean; T 20 hdiutil detach -quiet /Volumes/XDM
-echo "== the browser starts the app, which still carries the mark"; export PLAYWRIGHT=$ROOT/out/pw/node_modules/playwright-core XDM_BROWSER="/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+echo "== the browser starts the app, which still carries the mark"; export PLAYWRIGHT=/tmp/playwright/node_modules/playwright-core XDM_BROWSER="/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 HEADED=1 T 70 node scripts/lab/start.js "$A"; xattr -p com.apple.quarantine "$A/Contents/Helpers/xdm-host"; clean; true

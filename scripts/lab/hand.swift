@@ -3,6 +3,8 @@
 //   hand read "Google Chrome" "Address and search bar"    prints all its texts
 //   hand tree Finder                                prints what can be seen, for finding out why something was not found
 //   hand move X Y · hand click X Y · hand drag X1 Y1 X2 Y2
+//   hand window XDM                                 prints the number of its largest window, for screencapture -l
+//   hand display 960 540 2                          a screen of that many points with so many pixels per point
 import AppKit
 import ApplicationServices
 
@@ -76,9 +78,26 @@ case "click":
     mouse(.leftMouseDown, numbers[0], numbers[1]); usleep(60_000); mouse(.leftMouseUp, numbers[0], numbers[1])
 case "drag":
     let (x1, y1, x2, y2) = (numbers[0], numbers[1], numbers[2], numbers[3])
-    mouse(.mouseMoved, x1, y1); usleep(200_000); mouse(.leftMouseDown, x1, y1); usleep(300_000)
-    for i in 1...60 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 60, y1 + (y2 - y1) * Double(i) / 60) }
-    for i in 0...10 { mouse(.leftMouseDragged, x2 + Double(i % 2), y2); usleep(60_000) }
-    mouse(.leftMouseUp, x2, y2)
+    mouse(.mouseMoved, x1, y1); usleep(300_000); mouse(.leftMouseDown, x1, y1); usleep(400_000)
+    // The Finder needs a while to begin a drag here. Letting go before it has begun leaves the thing hanging in the air.
+    for i in 1...12 { mouse(.leftMouseDragged, x1 + Double(i), y1 + Double(i)); usleep(30_000) }
+    for i in 0...30 { mouse(.leftMouseDragged, x1 + 12 + Double(i % 2), y1 + 12); usleep(70_000) }
+    for i in 1...60 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 60, y1 + (y2 - y1) * Double(i) / 60); usleep(8_000) }
+    for i in 0...30 { mouse(.leftMouseDragged, x2 + Double(i % 2), y2); usleep(60_000) }
+    mouse(.leftMouseUp, x2, y2); usleep(200_000)
+case "window":
+    let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let own = all.compactMap { w -> (Int, Double)? in
+        guard w["kCGWindowOwnerName"] as? String == words[1], w["kCGWindowLayer"] as? Int == 0, let n = w["kCGWindowNumber"] as? Int, let b = w["kCGWindowBounds"] as? [String: Double] else { return nil }
+        return (n, b["Width"]! * b["Height"]!)
+    }
+    print(own.max { $0.1 < $1.1 }?.0 ?? 0)
+case "display":
+    let screen = CGMainDisplayID(), modes = CGDisplayCopyAllDisplayModes(screen, [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue!] as CFDictionary) as! [CGDisplayMode]
+    print("has:", Set(modes.map { "\($0.width)x\($0.height)@\($0.pixelWidth / max($0.width, 1))" }).sorted().joined(separator: " "))
+    guard let mode = modes.first(where: { Double($0.width) == numbers[0] && Double($0.height) == numbers[1] && Double($0.pixelWidth) == numbers[0] * numbers[2] }) else { print("no such mode"); exit(1) }
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change); CGConfigureDisplayWithDisplayMode(change, screen, mode, nil)
+    print("changed:", CGCompleteDisplayConfiguration(change, .forSession) == .success)
 default: print("?"); exit(2)
 }

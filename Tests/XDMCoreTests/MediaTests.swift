@@ -118,6 +118,16 @@ final class QualityTests: XCTestCase {
         XCTAssertTrue(row[0].isSilent)
     }
 
+    /// PeerTube says nothing about what is inside its files.
+    func testSoundWithoutDetailsIsNoVideo() {
+        let formats = [format(["format_id": "Audio_only", "filesize": 3_876_842], 0), format(["format_id": "480p-1", "height": 480, "filesize": 23_049_214], 1),
+                       format(["format_id": "1080p-1", "height": 1080, "filesize": 226_484_097], 2)]
+        let rows = FormatPicker(formats: formats, duration: 238).qualities()
+        XCTAssertEqual(rows.map(\.label), ["1080p", "480p", "M4A", "MP3"])
+        XCTAssertEqual(rows.map(\.id), ["1080p-1", "480p-1", "m4a:Audio_only", "mp3:Audio_only"])
+        XCTAssertEqual(rows[2].bytes, 3_876_842)
+    }
+
     func testAudioFromAModestVideo() {
         let formats = [(240, 300.0), (480, 1000.0), (1080, 5000.0)].enumerated().map { format(["vcodec": "avc1", "acodec": "mp4a.40.2", "height": $1.0, "tbr": $1.1], $0) }
         let rows = FormatPicker(formats: formats, duration: 60).qualities()

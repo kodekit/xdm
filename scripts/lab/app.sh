@@ -10,7 +10,6 @@ watch() { local n=$1 t=$2 p=$3; shift 3; local s=$(now); "$@" & local w=$!; (sle
 alive() { kill -0 $PID 2>/dev/null; }
 states() { python3 -c "import json;print([(i['title'][:24],i['state'],i['received'],i.get('error','')) for i in json.load(open('$XDM_HOME/downloads.json'))])"; }
 
-swiftc -O scripts/lab/icons.swift -o out/icons && T 100 out/icons
 echo "== yt-dlp"; "$CLI" update
 echo "{\"folder\":\"file://$ROOT/out/files/\",\"speedLimit\":4000000,\"updatesYTDLP\":false}" > "$XDM_HOME/settings.json"
 s=$(now); "$RUN" -NSApplicationCrashOnExceptions YES > out/run.log 2>&1 & PID=$!
@@ -35,4 +34,5 @@ echo "== quit while idle"; ui 'keystroke "q" using command down'; sleep 2.5; if 
 
 echo "== what the start spends its time on"; T 20 sudo -n sample XDM 3 -wait -mayDie -file out/launch.txt > /dev/null 2>&1 & sleep 1; "$RUN" > out/run3.log 2>&1 & PID=$!; sleep 6
 T 10 osascript -e 'tell application "XDM" to quit' 2>&1; sleep 2; alive && { echo "STILL RUNNING after an Apple event"; look_into $PID quit3; kill -9 $PID; }; wait $PID; echo "gone, exit $?"
-cat out/run.log out/run2.log out/run3.log | head -20; mkdir -p out/crashes; cp ~/Library/Logs/DiagnosticReports/*XDM* out/crashes/ 2>/dev/null; ls out/crashes; clean; rm -rf out/files; true
+cat out/run.log out/run2.log out/run3.log | head -20; mkdir -p out/crashes; cp ~/Library/Logs/DiagnosticReports/*XDM* out/crashes/ 2>/dev/null; ls out/crashes; clean; rm -rf out/files
+[ -n "$PICTURE" ] && scripts/lab/picture.sh; true

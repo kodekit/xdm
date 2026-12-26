@@ -131,8 +131,9 @@ struct MediaFormat: Codable, Equatable, Sendable {
                 return address.map { .init(url: $0, duration: (part["duration"] as? NSNumber)?.doubleValue ?? 0) }
             }
         }
-        // Unlabelled audio (YouTube's spatial sound, for one) must not pass for a video.
-        if videoCodec == nil, audioCodec == nil, height == nil, ["m4a", "mp3", "aac", "opus", "ogg", "flac", "wav", "weba"].contains(ext) {
+        // Audio without details (YouTube's spatial sound, PeerTube's "Audio_only") must not pass for a video.
+        let saysAudio = "\(id) \(note ?? "")".range(of: "audio[ _-]?only", options: [.regularExpression, .caseInsensitive]) != nil
+        if videoCodec == nil, audioCodec == nil, height == nil, saysAudio || ["m4a", "mp3", "aac", "opus", "ogg", "flac", "wav", "weba"].contains(ext) {
             videoCodec = "none"
         }
     }

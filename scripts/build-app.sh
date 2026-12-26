@@ -24,14 +24,12 @@ cp -R Extension "$APP/Contents/Resources/Extension"
 cp vendor/ffmpeg/LICENSE-*.txt "$APP/Contents/Resources/Licenses/"
 sed "s/@VERSION@/$VERSION/" Support/Info.plist > "$APP/Contents/Info.plist"
 
-ICONS=$(mktemp -d)/AppIcon.iconset
-mkdir -p "$ICONS"
-for size in 16 32 128 256 512; do
-  sips -z $size $size assets/icon.png --out "$ICONS/icon_${size}x$size.png" > /dev/null
-  sips -z $((size * 2)) $((size * 2)) assets/icon.png --out "$ICONS/icon_${size}x$size@2x.png" > /dev/null
-done
-iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"
-rm -rf "$(dirname "$ICONS")"
+ICONS=$(mktemp -d)
+mkdir "$ICONS/AppIcon.iconset"
+swiftc -o "$ICONS/draw" scripts/icon.swift
+"$ICONS/draw" Extension/icon.svg "$ICONS/AppIcon.iconset"
+iconutil -c icns "$ICONS/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$ICONS"
 
 strip -x "$APP/Contents/MacOS/XDM" "$APP/Contents/Helpers/xdm" "$APP/Contents/Helpers/xdm-host" "$APP/Contents/Helpers/xdm-js"
 xattr -cr "$APP"

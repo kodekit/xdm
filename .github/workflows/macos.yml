@@ -5,85 +5,70 @@ on:
     branches: ['claude/**']
 concurrency: { group: macos, cancel-in-progress: true }
 jobs:
-  spike:
-    if: contains(github.event.head_commit.message, '[spike]')
-    runs-on: macos-26-intel
-    timeout-minutes: 11
-    permissions: { contents: read, actions: read }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { name: results, path: last, run-id: 51977223729, github-token: "${{ github.token }}" }
-      - run: mkdir -p out; scripts/lab/spike.sh 2>&1
-        timeout-minutes: 8
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: results, retention-days: 3, path: out }
   app:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
     runs-on: macos-26-intel
-    timeout-minutes: 24
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
       - name: Compile the app and the tests
-        timeout-minutes: 7
+        timeout-minutes: 10
         run: |
-          mkdir -p out; T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          nohup scripts/lab/warm.sh > out/warm.log 2>&1 < /dev/null &
-          warm=$!
-          (T 380 swift build --build-tests --scratch-path /tmp/tests > out/tests-build.log 2>&1; echo "exit $? after $SECONDS s" >> out/tests-build.log) > /dev/null 2>&1 &
-          (T 380 swift build -c release --arch x86_64 > out/app-build.log 2>&1; echo "exit $? after $SECONDS s" >> out/app-build.log) > /dev/null 2>&1 &
-          wait $(jobs -p | grep -vx $warm)
-          for f in tests-build app-build; do echo "== $f: $(tail -1 out/$f.log)"; grep -hE "^/.*(error|warning):|^error" out/$f.log | sed 's#.*/xdm/xdm/##' | sort -u | cut -c1-300 | head -60; done
-          grep -q "exit 0" out/app-build.log && grep -q "exit 0" out/tests-build.log
-      - uses: actions/cache/restore@v4
-        id: ffmpeg
-        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
-      - name: FFmpeg
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        timeout-minutes: 8
-        run: time scripts/build-ffmpeg.sh
-      - uses: actions/cache/save@v4
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        continue-on-error: true
-        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
+          swift build --build-tests --scratch-path /tmp/tests & tests=$!
+          swift build -c release --arch x86_64
+          wait $tests
       - name: Put the app together
         id: app
-        timeout-minutes: 3
-        run: scripts/build-app.sh > out/bundle.log 2>&1; code=$?; tail -5 out/bundle.log; exit $code
+        timeout-minutes: 10
+        run: scripts/build-app.sh
       - name: Unit tests
-        if: always()
-        timeout-minutes: 3
-        run: |
-          perl -e 'alarm shift; exec @ARGV' 170 swift test --skip-build --scratch-path /tmp/tests --parallel --num-workers 4 > out/tests.log 2>&1; code=$?
-          grep -E "error:|Fatal|Exited|signal" out/tests.log | sed 's#.*/xdm/xdm/##' | cut -c1-400 | head -60; echo "$(grep -cE "^\[[0-9]+/[0-9]+\] Testing" out/tests.log) tests"; tail -2 out/tests.log | cut -c1-300; exit $code
-      - name: Network and site checks with the command line
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 3
-        run: scripts/lab/network.sh
-      - name: The app itself
+        timeout-minutes: 4
+        run: swift test --skip-build --scratch-path /tmp/tests --parallel --num-workers 4
+      - name: Browser tests with the app
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 5
-        run: scripts/lab/app.sh
-      - name: The browser tests with the app
+        env:
+          XDM_APP: ${{ github.workspace }}/build/XDM.app/Contents/MacOS/XDM
+          XDM_BIN: ${{ github.workspace }}/build/XDM.app/Contents/Helpers
+          XDM_BROWSER: /Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing
+          PLAYWRIGHT: /tmp/playwright/node_modules/playwright-core
+          SHOTS: ${{ github.workspace }}/build/shots
+        run: |
+          scripts/vm-icons.sh
+          npm install --silent --prefix /tmp/playwright playwright-core
+          scripts/test-browser.sh
+      # LAB begin
+      - name: "Lab: network and sites"
         if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 4
-        run: scripts/lab/browser.sh
-      - name: The app as someone downloads it
+        timeout-minutes: 3
+        run: mkdir -p out; scripts/lab/network.sh
+      - name: "Lab: the app itself"
+        if: always() && steps.app.outcome == 'success'
+        timeout-minutes: 6
+        run: PICTURE=1 scripts/lab/app.sh
+      - name: "Lab: the app as someone downloads it"
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 4
         run: scripts/lab/first.sh
-      - name: Google Chrome as people have it
+      - name: "Lab: Google Chrome as people have it"
         if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 3
-        run: cat out/warm.log; scripts/lab/chrome.sh "Google Chrome" chrome
+        timeout-minutes: 4
+        run: scripts/lab/chrome.sh "Google Chrome" chrome
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results
+          name: lab
           retention-days: 3
           path: |
             out
             !out/home/tools
-            !out/pw
+      # LAB end
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: XDM
+          path: |
             build/XDM.dmg
+            build/shots
