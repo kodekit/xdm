@@ -400,12 +400,7 @@ final class HTTPDownloadTests: XCTestCase {
         server.file("/f", data)
         server.file("/plain", data, .init(ranges: false, rate: 40_000_000))
         // The last second's worth may arrive early, so 4 MB at 1.6 MB/s takes between 1.5 and 2.5 s.
-        #if canImport(Darwin)
-        let paths = ["/f", "/plain"]
-        #else
-        let paths = ["/f"]
-        #endif
-        for path in paths {
+        for path in ["/f", "/plain"] {
             let start = Date()
             _ = try await download(path, connections: 4, limiter: RateLimiter(bytesPerSecond: 1_600_000), part: "p" + path.dropFirst()).run()
             let elapsed = Date().timeIntervalSince(start)
@@ -414,6 +409,22 @@ final class HTTPDownloadTests: XCTestCase {
             XCTAssertLessThan(elapsed, 3.5, path)
         }
         XCTAssertLessThanOrEqual(server.peakActive("/f"), 4)
+    }
+
+    /// Without ranges a server sends everything in one go. The connection itself has to be held back then, and still end at once.
+    func testSpeedLimitReachesTheNetwork() async throws {
+        server.file("/f", Data(count: 100_000_000), .init(ranges: false))
+        let download = download("/f", limiter: RateLimiter(bytesPerSecond: 4_000_000)), task = Task { try await download.run() }
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        XCTAssertGreaterThan(download.progress.received, 4_000_000)
+        XCTAssertLessThan(download.progress.received, 20_000_000)
+        #if canImport(Darwin) // Linux Foundation reads on and keeps in memory what the delegate has not taken yet
+        XCTAssertLessThan(server.sent("/f"), 40_000_000, "the system itself holds some megabytes")
+        #endif
+        let start = Date()
+        task.cancel()
+        _ = try? await task.value
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
     }
 
     func testFetcher() async throws {

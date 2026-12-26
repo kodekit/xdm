@@ -14,3 +14,7 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 since() { perl -MTime::HiRes=time -e 'printf "%.1f s", time - $ARGV[0]' "$1"; }
 # What a process is doing right now, and what it wrote to the system log lately
 look_into() { T 20 sudo -n sample $1 1 -mayDie -file "out/$2.txt" > /dev/null 2>&1; T 30 log show --last 20s --info --predicate 'process == "XDM"' 2>/dev/null | tail -200 | cut -c1-500 > "out/$2-log.txt"; }
+# For running things in the session of the screen instead of the one of the job:  T 20 "${INSIDE[@]}" command
+INSIDE=(sudo -n -E launchctl asuser "$(id -u)" sudo -n -E -u "$(id -un)" /usr/bin/env "PATH=$PATH" "HOME=$HOME" "TMPDIR=$TMPDIR")
+# Starts the icon service again whenever it has crashed. macOS itself waits longer each time.
+nurse() { while sleep 0.4; do for d in user gui; do launchctl kickstart $d/$(id -u)/com.apple.iconservices.iconservicesagent > /dev/null 2>&1; done; done; }

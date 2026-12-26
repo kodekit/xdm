@@ -30,6 +30,7 @@ func walk(_ start: AXUIElement, limit: Int = 6000, _ visit: (AXUIElement, Int) -
     }
 }
 func program(_ name: String) -> AXUIElement {
+    if !AXIsProcessTrusted() { fputs("(no permission to look at other programs)\n", stderr) }
     guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name || $0.executableURL?.lastPathComponent == name }) else { print("no such program: \(name)"); exit(1) }
     let element = AXUIElementCreateApplication(app.processIdentifier)
     for key in ["AXManualAccessibility", "AXEnhancedUserInterface"] { AXUIElementSetAttributeValue(element, key as CFString, kCFBooleanTrue) }

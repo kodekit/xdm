@@ -200,17 +200,13 @@ public actor Prober {
     private func page(_ lookup: Lookup, _ options: Options) async throws -> Details {
         guard ["http", "https"].contains(lookup.url.scheme?.lowercased() ?? "") else { throw XDMError(.unsupported, "Only web addresses can be downloaded.") }
         let program = try await YTDLPInstaller.shared.executable(channel: options.channel)
-        var tool = YTDLP(program: program)
-        if lookup.page != nil, lookup.page != lookup.url { tool.referer = lookup.context.headers.first { $0.key.lowercased() == "referer" }?.value }
-        tool.userAgent = lookup.context.headers.first { $0.key.lowercased() == "user-agent" }?.value
 
         // Most videos are public. The browser session is only handed over once the site insists on it.
         let site = lookup.url.host?.lowercased() ?? "", hasSession = options.usesSession && !lookup.context.jar.isEmpty
         var usesSession = hasSession && privateSites.contains(site)
         while true {
-            tool.cookies = usesSession ? lookup.context.jar : nil
             do {
-                let json = try await tool.describe(lookup.url, playlistIndex: lookup.playlistIndex, wholePlaylist: lookup.wholePlaylist, extra: options.arguments)
+                let json = try await YTDLP(program: program, for: lookup, withSession: usesSession).describe(lookup.url, playlistIndex: lookup.playlistIndex, wholePlaylist: lookup.wholePlaylist, extra: options.arguments)
                 if usesSession { privateSites.insert(site) }
                 return try await read(json, lookup, options, usesSession)
             } catch let error as XDMError where error.kind == .needsLogin && hasSession && !usesSession {

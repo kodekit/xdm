@@ -214,9 +214,7 @@ final class Transfer: @unchecked Sendable {
         await report(.downloading)
         let progress = Locked(YTDLP.Progress())
         parts.with { $0 = [.external(progress)] }
-        var tool = YTDLP(program: try await YTDLPInstaller.shared.executable(channel: settings.ytdlpChannel))
-        tool.cookies = details.usedSession ? item.context.jar : nil
-        tool.userAgent = item.context.headers.first { $0.key.lowercased() == "user-agent" }?.value
+        let tool = YTDLP(program: try await YTDLPInstaller.shared.executable(channel: settings.ytdlpChannel), for: lookup, withSession: details.usedSession)
         let known = details.created > Date().addingTimeInterval(-3600) ? prober.rawFile(details) : nil
         let file = try await tool.download(
             details.info.url, known: known, formats: details.raw == nil ? nil : FormatPicker.ids(choice.id).joined(separator: "+"),

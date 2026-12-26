@@ -7,6 +7,17 @@ struct YTDLP {
     var userAgent: String?
     var referer: String?
 
+    /// - Parameter withSession: hand over the browser's cookies.
+    init(program: URL, for lookup: Lookup? = nil, withSession: Bool = false) {
+        self.program = program
+        guard let lookup else { return }
+        func header(_ name: String) -> String? { lookup.context.headers.first { $0.key.lowercased() == name }?.value }
+        userAgent = header("user-agent")
+        // Some videos can only be seen on the pages they are embedded in.
+        if lookup.page != nil, lookup.page != lookup.url { referer = header("referer") }
+        if withSession { cookies = lookup.context.jar }
+    }
+
     /// Splits a line of options the way a shell would.
     static func split(_ line: String) -> [String] {
         var words: [String] = [], word = "", quote: Character?, escaped = false, started = false

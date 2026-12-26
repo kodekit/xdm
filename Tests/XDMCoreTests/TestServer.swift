@@ -77,6 +77,7 @@ final class TestServer: @unchecked Sendable {
     private var active: [String: Int] = [:]
     private var peak: [String: Int] = [:]
     private var cutsDone: [String: Int] = [:]
+    private var bytes: [String: Int] = [:]
 
     init() {
         #if os(Linux)
@@ -125,6 +126,8 @@ final class TestServer: @unchecked Sendable {
     func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
     func route(_ path: String, _ handler: @escaping (Request, Response) -> Void) { lock.lock(); routes[path] = handler; lock.unlock() }
     func peakActive(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; return peak[path] ?? 0 }
+    /// Bytes of a file that the network has taken so far.
+    func sent(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; return bytes[path] ?? 0 }
     func count(_ path: String) -> Int { lock.lock(); defer { lock.unlock() }; return requests.filter { $0.path == path }.count }
     func seen(_ path: String) -> [Request] { lock.lock(); defer { lock.unlock() }; return requests.filter { $0.path == path } }
 
@@ -172,6 +175,7 @@ final class TestServer: @unchecked Sendable {
                 guard response.write(piece) else { return response.hangUp() }
                 if serving.chunked { response.write(Data("\r\n".utf8)) }
                 sent += piece.count
+                lock.lock(); bytes[path, default: 0] += piece.count; lock.unlock()
                 if let rate = serving.rate { pace.wait(Double(piece.count) / Double(rate)) }
             }
             if sent < body.count { return response.hangUp() }

@@ -251,9 +251,9 @@ final class StreamDownloadTests: XCTestCase {
         XCTAssertEqual(try contents(other), pieces[3])
     }
 
-    private func live(_ published: Locked<Int>, ends: Locked<Bool>) {
-        for i in 0..<200 { server.file("/l\(i)", Data("[\(i)]".utf8)) }
-        server.route("/live.m3u8") { [self] _, response in
+    private func live(_ published: Locked<Int>, ends: Locked<Bool>, in folder: String = "") {
+        for i in 0..<200 { server.file("\(folder)/l\(i)", Data("[\(i)]".utf8)) }
+        server.route("\(folder)/live.m3u8") { [self] _, response in
             let count = published.current, from = max(0, count - 4) // a sliding window of four
             response.send(200, "x", playlist((from..<count).map { "l\($0)" }, complete: ends.current, first: from))
         }
@@ -269,6 +269,20 @@ final class StreamDownloadTests: XCTestCase {
         ends.with { $0 = true }
         let track = try await task.value
         XCTAssertEqual(String(decoding: try contents(track), as: UTF8.self), "[0][1][2][3][4][5][6][7]")
+    }
+
+    /// The address people see is often only the way to a server nearby.
+    func testRecordsThroughAListAndARedirect() async throws {
+        let published = Locked(3), ends = Locked(false)
+        live(published, ends: ends, in: "/edge")
+        server.route("/all.m3u8") { $1.send(200, "x", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\ngo.m3u8\n") }
+        server.route("/go.m3u8") { $1.send(302, ["Location": "/edge/live.m3u8"]) }
+        let download = stream("/all.m3u8"), task = Task { try await download.run() }
+        for _ in 0..<3 { try await Task.sleep(nanoseconds: 700_000_000); published.with { $0 += 1 } }
+        ends.with { $0 = true }
+        let track = try await task.value
+        XCTAssertEqual(String(decoding: try contents(track), as: UTF8.self), "[0][1][2][3][4][5]")
+        XCTAssertEqual(track.missing, 0)
     }
 
     func testStoppingALiveRecordingKeepsIt() async throws {

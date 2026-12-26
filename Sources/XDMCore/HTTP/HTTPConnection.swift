@@ -50,7 +50,7 @@ public struct HTTPContext: Codable, Equatable, Sendable {
 ///
 /// Every instance owns a private URLSession on purpose. Requests that share a session are multiplexed
 /// over a single HTTP/2 connection, which would quietly turn "8 connections" into one; separate
-/// sessions never share. All callbacks arrive on the queue given at init.
+/// sessions never share. The owner's queue, given at init, guards everything here and runs the handlers.
 final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     struct Handler {
         /// Return false to drop the response.
@@ -65,7 +65,6 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private var session: URLSession!
     private var task: URLSessionDataTask?
     private var handler: Handler?
-    private var isPaused = false
     private(set) var jar: CookieJar
 
     init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar()) {
@@ -81,30 +80,18 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpMaximumConnectionsPerHost = 1
         config.timeoutIntervalForRequest = 30
-        let operations = OperationQueue()
-        operations.maxConcurrentOperationCount = 1
-        operations.underlyingQueue = queue
-        session = URLSession(configuration: config, delegate: self, delegateQueue: operations)
+        let arrivals = OperationQueue()
+        arrivals.maxConcurrentOperationCount = 1
+        // Separate from the owner's, because a speed limit keeps it waiting.
+        arrivals.underlyingQueue = DispatchQueue(label: "xdm.arrivals")
+        session = URLSession(configuration: config, delegate: self, delegateQueue: arrivals)
     }
 
     func start(_ request: URLRequest, handler: Handler) {
         cancel()
         self.handler = handler
-        isPaused = false
-        let task = session.dataTask(with: request)
-        self.task = task
-        resume(task)
-    }
-
-    /// Starts or continues a task once the speed limit allows. Waits in short steps, so that raising
-    /// the limit takes effect quickly.
-    private func resume(_ task: URLSessionDataTask) {
-        guard task === self.task else { return }
-        guard let pause = limiter?.pause(), pause > 0 else {
-            isPaused = false
-            return task.resume()
-        }
-        queue.asyncAfter(deadline: .now() + min(pause, 1)) { [weak self] in self?.resume(task) }
+        task = session.dataTask(with: request)
+        task?.resume()
     }
 
     func cancel() {
@@ -123,8 +110,11 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let original = task.originalRequest, let target = newRequest.url,
-              ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return completionHandler(nil) }
+        completionHandler(queue.sync { follow(response, from: task.originalRequest, to: newRequest) })
+    }
+
+    private func follow(_ response: HTTPURLResponse, from original: URLRequest?, to newRequest: URLRequest) -> URLRequest? {
+        guard let original, let target = newRequest.url, ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }
         jar.absorb(response)
         var next = newRequest
         for (name, value) in original.allHTTPHeaderFields ?? [:] where name.lowercased() != "host" {
@@ -135,37 +125,42 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         if original.url?.host?.lowercased() != target.host?.lowercased() || original.url?.scheme != target.scheme && target.scheme == "http" {
             next.setValue(nil, forHTTPHeaderField: "Authorization")
         }
-        completionHandler(next)
+        return next
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
-        #if !canImport(Darwin)
-        // Linux Foundation also reports a proxy's bare "200 Connection established". The real answer follows.
-        if http.statusCode == 200, http.allHeaderFields.isEmpty { return completionHandler(.allow) }
-        #endif
-        let accept = handler.response(http)
-        completionHandler(accept && dataTask === task ? .allow : .cancel)
+        let isWanted = queue.sync { () -> Bool in
+            guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return false }
+            #if !canImport(Darwin)
+            // Linux Foundation also reports a proxy's bare "200 Connection established". The real answer follows.
+            if http.statusCode == 200, http.allHeaderFields.isEmpty { return true }
+            #endif
+            return handler.response(http) && dataTask === task
+        }
+        completionHandler(isWanted ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard dataTask === task, let handler else { return }
-        handler.data(data)
-        guard let pause = limiter?.pause(afterReceiving: data.count), pause > 0, dataTask === task, !isPaused else { return }
-        // Linux Foundation cannot resume a suspended task, so there the limit rests on bounded requests alone.
-        #if canImport(Darwin)
-        isPaused = true
-        dataTask.suspend()
-        resume(dataTask)
-        #endif
+        queue.sync {
+            guard dataTask === task, let handler else { return }
+            handler.data(data)
+            limiter?.note(data.count)
+        }
+        // URLSession reads on once this returns. Nothing else holds a connection back: a suspended task goes on
+        // receiving at full speed. The steps are short so that a new limit, or the end of the task, is noticed soon.
+        while let pause = limiter?.pause, pause > 0, queue.sync(execute: { dataTask === task }) {
+            Thread.sleep(forTimeInterval: min(pause, 0.2))
+        }
     }
 
     func urlSession(_ session: URLSession, task finished: URLSessionTask, didCompleteWithError error: Error?) {
-        guard finished === task, let handler else { return }
-        self.handler = nil
-        task = nil
-        handler.finish(error)
+        queue.sync {
+            guard finished === task, let handler else { return }
+            self.handler = nil
+            task = nil
+            handler.finish(error)
+        }
     }
 }
 

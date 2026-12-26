@@ -97,7 +97,7 @@ public final class StreamDownload: @unchecked Sendable {
 
         if let track = try salvageRecording() ?? earlierResult() { return track }
 
-        var isLive = false, media: M3U8.Media?
+        var isLive = false, live: (url: URL, media: M3U8.Media)?
         switch source {
         case .fragments(let list):
             state.with { s in
@@ -106,11 +106,11 @@ public final class StreamDownload: @unchecked Sendable {
                 }
             }
         case .playlist(let url):
-            let playlist = try await Self.load(url, with: HTTPFetcher(context: context))
-            try Self.check(playlist)
-            isLive = !playlist.isComplete
-            add(playlist.segments)
-            media = playlist
+            let list = try await Self.load(url, with: HTTPFetcher(context: context))
+            try Self.check(list.media)
+            isLive = !list.media.isComplete
+            add(list.media.segments)
+            live = list
         }
         guard state.with({ !$0.pieces.isEmpty }) || isLive else { throw XDMError(.invalid, "The stream is empty.") }
 
@@ -133,8 +133,8 @@ public final class StreamDownload: @unchecked Sendable {
                         }
                     }
                 }
-                if isLive, case .playlist(let url) = source, let media {
-                    group.addTask { [self] in try await follow(url, from: media) }
+                if isLive, let live {
+                    group.addTask { [self] in try await follow(live.url, from: live.media) }
                 } else {
                     work.close()
                 }
@@ -152,16 +152,17 @@ public final class StreamDownload: @unchecked Sendable {
     // MARK: Playlists
 
     /// Fetches a media playlist, stepping through a master playlist if the address leads to one.
-    static func load(_ url: URL, with fetcher: HTTPFetcher) async throws -> M3U8.Media {
+    /// - Returns: the playlist and its own address.
+    static func load(_ url: URL, with fetcher: HTTPFetcher) async throws -> (url: URL, media: M3U8.Media) {
         switch try await fetchPlaylist(url, with: fetcher) {
-        case .media(let media): return media
+        case .media(let media): return (url, media)
         case .master(let master):
             guard !master.usesDRM else { throw drmError }
             guard let best = master.variants.max(by: { $0.bandwidth < $1.bandwidth }),
                   case .media(let media) = try await fetchPlaylist(best.url, with: fetcher) else {
                 throw XDMError(.invalid, "The stream has no playable version.")
             }
-            return media
+            return (best.url, media)
         }
     }
 
@@ -219,7 +220,8 @@ public final class StreamDownload: @unchecked Sendable {
             if isStopping.current { return }
             let media: M3U8.Media
             do {
-                guard case .media(let fresh) = try M3U8.parse(String(decoding: await fetcher.fetch(url, limit: 32 << 20).data, as: UTF8.self), url: url) else { return }
+                let (data, response) = try await fetcher.fetch(url, limit: 32 << 20)
+                guard case .media(let fresh) = try M3U8.parse(String(decoding: data, as: UTF8.self), url: response.url ?? url) else { return }
                 media = fresh
                 failures = 0
             } catch is CancellationError {

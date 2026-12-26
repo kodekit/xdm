@@ -1,7 +1,7 @@
 import Foundation
 
-/// A token bucket shared by every connection. Connections report what they received and are told
-/// how long to pause so the combined rate settles at the limit.
+/// A token bucket shared by every connection. Connections report what they received and then wait
+/// as long as they are told to, so that the combined rate settles at the limit.
 public final class RateLimiter: @unchecked Sendable {
     private struct State { var rate: Double; var tokens: Double; var last: TimeInterval }
     private let state: Locked<State>
@@ -16,8 +16,13 @@ public final class RateLimiter: @unchecked Sendable {
         set { state.with { $0 = State(rate: Double(max(0, newValue)), tokens: 0, last: Self.now) } }
     }
 
-    /// How long to wait, after receiving `count` more bytes, until the limit is respected again.
-    func pause(afterReceiving count: Int = 0) -> TimeInterval {
+    func note(_ received: Int) { take(received) }
+
+    /// How long until the limit is respected again.
+    var pause: TimeInterval { take(0) }
+
+    @discardableResult
+    private func take(_ count: Int) -> TimeInterval {
         state.with { s in
             guard s.rate > 0 else { return 0 }
             let now = Self.now
