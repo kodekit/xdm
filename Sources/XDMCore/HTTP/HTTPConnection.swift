@@ -1,0 +1,268 @@
+import Foundation
+
+/// Everything needed to repeat a request the way the browser made it.
+public struct HTTPContext: Codable, Equatable, Sendable {
+    public var headers: [String: String]
+    public var jar: CookieJar
+
+    public init(headers: [String: String] = [:], jar: CookieJar = CookieJar()) {
+        // These are owned by the transport or by the jar; copying the browser's would break ranges or leak cookies.
+        let owned: Set<String> = ["cookie", "range", "host", "content-length", "connection", "accept-encoding",
+                                  "if-range", "if-none-match", "if-modified-since", "transfer-encoding", "te", "upgrade"]
+        self.headers = headers.filter { !owned.contains($0.key.lowercased()) && !$0.key.hasPrefix(":") }
+        self.jar = jar
+    }
+
+    public static let defaultUserAgent =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
+    func request(for url: URL, range: Range<Int64>? = nil, openEnded: Bool = false) -> URLRequest {
+        var target = url, authorization: String?
+        // URLSession drops credentials embedded in the address, so turn them into a header.
+        if var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), let user = parts.user {
+            authorization = "Basic " + Data("\(user):\(parts.password ?? "")".utf8).base64EncodedString()
+            parts.user = nil
+            parts.password = nil
+            target = parts.url ?? url
+        }
+        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(Self.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        if let authorization, request.value(forHTTPHeaderField: "Authorization") == nil {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        // Compressed transfer would make byte offsets meaningless.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue(jar.header(for: target), forHTTPHeaderField: "Cookie")
+        if let range {
+            request.setValue("bytes=\(range.lowerBound)-\(openEnded ? "" : String(range.upperBound - 1))", forHTTPHeaderField: "Range")
+        }
+        return request
+    }
+}
+
+/// One TCP connection.
+///
+/// Every instance owns a private URLSession on purpose. Requests that share a session are multiplexed
+/// over a single HTTP/2 connection, which would quietly turn "8 connections" into one; separate
+/// sessions never share. All callbacks arrive on the queue given at init.
+final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    struct Handler {
+        /// Return false to drop the response.
+        var response: (HTTPURLResponse) -> Bool
+        var data: (Data) -> Void
+        /// Not called after `cancel()`.
+        var finish: (Error?) -> Void
+    }
+
+    private let queue: DispatchQueue
+    private let limiter: RateLimiter?
+    private var session: URLSession!
+    private var task: URLSessionDataTask?
+    private var handler: Handler?
+    private var isPaused = false
+    private(set) var jar: CookieJar
+
+    init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar()) {
+        self.queue = queue
+        self.limiter = limiter
+        self.jar = jar
+        super.init()
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 1
+        config.timeoutIntervalForRequest = 30
+        let operations = OperationQueue()
+        operations.maxConcurrentOperationCount = 1
+        operations.underlyingQueue = queue
+        session = URLSession(configuration: config, delegate: self, delegateQueue: operations)
+    }
+
+    func start(_ request: URLRequest, handler: Handler) {
+        cancel()
+        self.handler = handler
+        isPaused = false
+        let task = session.dataTask(with: request)
+        self.task = task
+        resume(task)
+    }
+
+    /// Starts or continues a task once the speed limit allows. Waits in short steps, so that raising
+    /// the limit takes effect quickly.
+    private func resume(_ task: URLSessionDataTask) {
+        guard task === self.task else { return }
+        guard let pause = limiter?.pause(), pause > 0 else {
+            isPaused = false
+            return task.resume()
+        }
+        queue.asyncAfter(deadline: .now() + min(pause, 1)) { [weak self] in self?.resume(task) }
+    }
+
+    func cancel() {
+        handler = nil
+        task?.cancel()
+        task = nil
+    }
+
+    /// Must be called once the connection is no longer needed; a session keeps its delegate alive until then.
+    func invalidate() {
+        cancel()
+        session.invalidateAndCancel()
+    }
+
+    // MARK: URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let original = task.originalRequest, let target = newRequest.url,
+              ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return completionHandler(nil) }
+        jar.absorb(response)
+        var next = newRequest
+        for (name, value) in original.allHTTPHeaderFields ?? [:] where name.lowercased() != "host" {
+            next.setValue(value, forHTTPHeaderField: name)
+        }
+        // Secrets stay with the site they belong to.
+        next.setValue(jar.header(for: target), forHTTPHeaderField: "Cookie")
+        if original.url?.host?.lowercased() != target.host?.lowercased() || original.url?.scheme != target.scheme && target.scheme == "http" {
+            next.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(next)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
+        let accept = handler.response(http)
+        completionHandler(accept && dataTask === task ? .allow : .cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard dataTask === task, let handler else { return }
+        handler.data(data)
+        guard let pause = limiter?.pause(afterReceiving: data.count), pause > 0, dataTask === task, !isPaused else { return }
+        // Linux Foundation cannot resume a suspended task, so there the limit rests on bounded requests alone.
+        #if canImport(Darwin)
+        isPaused = true
+        dataTask.suspend()
+        resume(dataTask)
+        #endif
+    }
+
+    func urlSession(_ session: URLSession, task finished: URLSessionTask, didCompleteWithError error: Error?) {
+        guard finished === task, let handler else { return }
+        self.handler = nil
+        task = nil
+        handler.finish(error)
+    }
+}
+
+/// Fetches small resources and media fragments whole, on one reusable connection.
+/// Runs one request at a time.
+final class HTTPFetcher: @unchecked Sendable {
+    typealias Result = (data: Data, response: HTTPURLResponse)
+
+    /// Lives on `queue`, so cancelling before, during or after the request is always observed.
+    private final class Operation: @unchecked Sendable {
+        var isCancelled = false
+        var end: ((Swift.Result<Result, Error>) -> Void)?
+    }
+
+    private let queue = DispatchQueue(label: "xdm.fetch")
+    private let connection: HTTPConnection
+    private let context: HTTPContext
+
+    init(context: HTTPContext, limiter: RateLimiter? = nil) {
+        self.context = context
+        connection = HTTPConnection(queue: queue, limiter: limiter, jar: context.jar)
+    }
+
+    deinit { connection.invalidate() }
+
+    /// `onBytes` reports bytes as they arrive so progress stays smooth; a negative value takes back a failed attempt.
+    func fetch(_ url: URL, range: Range<Int64>? = nil, limit: Int = 512 << 20,
+               onBytes: (@Sendable (Int) -> Void)? = nil) async throws -> Result {
+        let operation = Operation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async { [self] in
+                    var body = Data(), head: HTTPURLResponse?
+                    operation.end = { result in
+                        operation.end = nil
+                        if case .failure = result, !body.isEmpty { onBytes?(-body.count) }
+                        continuation.resume(with: result)
+                    }
+                    if operation.isCancelled { operation.end?(.failure(CancellationError())); return }
+                    connection.start(context.request(for: url, range: range), handler: .init(
+                        response: { head = $0; return true },
+                        data: { [connection] chunk in
+                            body.append(chunk)
+                            onBytes?(chunk.count)
+                            guard body.count > limit else { return }
+                            connection.cancel()
+                            operation.end?(.failure(XDMError(.invalid, "The server sent far more data than expected.")))
+                        },
+                        finish: { error in
+                            operation.end?(Self.outcome(error: error, head: head, body: body, range: range))
+                        }))
+                }
+            }
+        } onCancel: {
+            queue.async { [connection] in
+                operation.isCancelled = true
+                guard operation.end != nil else { return }
+                connection.cancel()
+                operation.end?(.failure(CancellationError()))
+            }
+        }
+    }
+
+    private static func outcome(error: Error?, head: HTTPURLResponse?, body: Data,
+                                range: Range<Int64>?) -> Swift.Result<Result, Error> {
+        if let error { return .failure(error) }
+        guard let head else { return .failure(URLError(.badServerResponse)) }
+        guard (200..<300).contains(head.statusCode) else {
+            return .failure(HTTPStatusError(status: head.statusCode, retryAfter: head.retryAfter))
+        }
+        if head.isIdentityEncoded, head.expectedContentLength > 0, Int64(body.count) < head.expectedContentLength {
+            return .failure(URLError(.networkConnectionLost))
+        }
+        // A server without range support answers 200 with the whole file.
+        if let range, head.statusCode == 200 {
+            guard Int64(body.count) >= range.upperBound else { return .failure(URLError(.badServerResponse)) }
+            return .success((body.subdata(in: Int(range.lowerBound)..<Int(range.upperBound)), head))
+        }
+        return .success((body, head))
+    }
+}
+
+struct HTTPStatusError: Error, Equatable {
+    let status: Int
+    var retryAfter: TimeInterval?
+}
+
+extension HTTPURLResponse {
+    func header(_ name: String) -> String? { value(forHTTPHeaderField: name) }
+
+    var retryAfter: TimeInterval? { header("Retry-After").flatMap(Double.init).map { min(max($0, 0), 60) } }
+
+    var isIdentityEncoded: Bool {
+        guard let encoding = header("Content-Encoding")?.trimmingCharacters(in: .whitespaces).lowercased() else { return true }
+        return encoding.isEmpty || encoding == "identity"
+    }
+
+    /// Parses `Content-Range: bytes 0-99/1234`. `total` is nil for `*`.
+    var contentRange: (start: Int64, end: Int64, total: Int64?)? {
+        guard let value = header("Content-Range")?.trimmingCharacters(in: .whitespaces).lowercased(), value.hasPrefix("bytes") else { return nil }
+        let parts = value.dropFirst(5).trimmingCharacters(in: CharacterSet(charactersIn: " =")).split(separator: "/")
+        guard parts.count == 2 else { return nil }
+        let bounds = parts[0].split(separator: "-").compactMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
+        guard bounds.count == 2, bounds[0] <= bounds[1] else { return nil }
+        return (bounds[0], bounds[1], Int64(parts[1].trimmingCharacters(in: .whitespaces)))
+    }
+}
