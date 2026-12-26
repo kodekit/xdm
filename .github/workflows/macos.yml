@@ -1,53 +1,52 @@
 name: macOS Tahoe (Intel)
 on:
+  workflow_dispatch:
   push:
     branches: ['claude/**']
 concurrency: { group: macos, cancel-in-progress: true }
 jobs:
-  spike:
-    if: contains(github.event.head_commit.message, '[mac]')
+  app:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
     runs-on: macos-26-intel
-    timeout-minutes: 12
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
-      - name: Facts
+      - uses: actions/cache@v4
+        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
+      - name: Start building FFmpeg on the side
+        run: mkdir -p out && (nohup nice scripts/build-ffmpeg.sh > out/ffmpeg.log 2>&1; echo "exit $?" >> out/ffmpeg.log) > /dev/null 2>&1 &
+      - name: Compile the app
         run: |
-          sw_vers; uname -a; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; swift --version; csrutil status; spctl --status || true
-          ls /Applications | grep -i -E "chrome|edge|brave|firefox"; which ffmpeg yt-dlp deno node aria2c || true
-      - name: Build helpers
+          swift build --product XDMApp > out/app.log 2>&1; code=$?
+          grep -E "error:|warning:|Compiling|Build" out/app.log | sort -u | cut -c1-300 | head -150; exit $code
+      - name: Compile the tools and the tests
+        if: always()
         run: |
-          mkdir -p out && (time swiftc -O Sources/xdm-js/main.swift -o out/xdm-js) 2>&1 | grep real
-          swiftc -O scripts/spike/net.swift -o out/net && ls -la out && lipo -info out/xdm-js && file out/xdm-js
-      - name: JavaScriptCore vs Node on the real YouTube player
+          set -o pipefail
+          (for p in xdm xdm-host xdm-js xdmPackageTests; do swift build --product $p || exit 1; done) > out/tests-build.log 2>&1; code=$?
+          grep -E "error:|warning:|Build" out/tests-build.log | sort -u | cut -c1-300 | head -80; exit $code
+      - name: Unit tests
+        if: always()
+        timeout-minutes: 4
         run: |
-          python3 -m venv v && v/bin/pip -q install "yt-dlp-ejs==0.9.0" && v/bin/python scripts/spike/ejs.py ejs.js
-          node -e "1"; (time node ejs.js > node.out) 2>&1 | grep real; (time ./out/xdm-js --script ejs.js > jsc.out) 2>&1 | grep real
-          python3 - <<'P'
-          import json;a,b=[json.load(open(f)) for f in ('node.out','jsc.out')];print('SAME ANSWERS:',a['responses']==b['responses']);print(json.dumps(b['responses'])[:300])
-          P
-      - name: URLSession connections and backpressure
-        run: |
-          openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 2 -subj /CN=localhost 2>/dev/null
-          node scripts/spike/server.js . & sleep 1
-          for n in 1 8; do ./out/net conn https://localhost:8443/f $n 8; echo "  -> TCP connections opened: $(curl -sk --http1.1 https://localhost:8443/count) (minus 1 for this curl)"; done
-          for m in block suspend; do ./out/net throttle http://localhost:8081/x $m 5; echo "  -> server pushed MB: $(curl -s http://localhost:8081/sent)"; done
-      - name: yt-dlp start-up cost and real sites
-        run: |
-          cd out && for f in yt-dlp_macos yt-dlp_macos.zip SHA2-256SUMS; do curl -sSfLO https://github.com/yt-dlp/yt-dlp/releases/latest/download/$f; done
-          ls -la yt-dlp_macos*; grep -E "yt-dlp_macos(.zip)?$" SHA2-256SUMS; shasum -a 256 yt-dlp_macos.zip
-          mkdir y && ditto -xk yt-dlp_macos.zip y && ls y && du -sh y; chmod +x yt-dlp_macos
-          for i in 1 2; do echo "onefile run $i"; (time ./yt-dlp_macos --version) 2>&1 | grep -E "real|20"; echo "onedir run $i"; (time ./y/yt-dlp_macos --version) 2>&1 | grep -E "real|20"; done
-          for u in "https://www.youtube.com/watch?v=aqz-KE-bpKQ" "https://www.instagram.com/reel/Chunk8-jurw/" "https://www.facebook.com/reel/1195289147628387"; do
-            echo "=== $u"; (time ./y/yt-dlp_macos --ignore-config --no-js-runtimes --js-runtimes "quickjs:$PWD/xdm-js" -F "$u") 2>&1 | grep -v "^\s*$" | grep -E "real|jsc|ERROR|WARN|hd |^0 |299|401|dash|Sign" | cut -c1-170 | head -9; done
-      - name: Browser and screen capture
-        run: |
-          mkdir -p shots && cd out && npm i --silent playwright-core >/dev/null 2>&1; cat > b.js <<'J'
-          const {chromium}=require('playwright-core');(async()=>{const b=await chromium.launch({headless:false,executablePath:'/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'});
-          const c=await b.newContext({viewport:{width:1200,height:760}});await Promise.all([['yt','https://www.youtube.com/watch?v=aqz-KE-bpKQ'],['ig','https://www.instagram.com/reel/Chunk8-jurw/'],['fb','https://www.facebook.com/reel/1195289147628387']].map(async([n,u])=>{const p=await c.newPage();await p.goto(u,{waitUntil:'domcontentloaded',timeout:30000}).catch(e=>console.log(n,e.message));await p.waitForTimeout(7000);
-          console.log(n,p.url().slice(0,140),'| videos:',await p.evaluate(()=>[...document.querySelectorAll('video')].map(v=>[Math.round(v.getBoundingClientRect().width),v.videoHeight,v.currentSrc.slice(0,60)].join('/'))));await p.screenshot({path:'../shots/'+n+'.png'}).catch(()=>{})}));
-          require('child_process').execSync('screencapture -x ../shots/desktop.png');await b.close()})()
-          J
-          node b.js; ls -la ../shots
+          for i in $(seq 100); do grep -q "^exit" out/ffmpeg.log && break; sleep 2; done; tail -5 out/ffmpeg.log
+          swift test --skip-build --parallel --num-workers 4 > out/tests.log 2>&1; code=$?
+          grep -E "error:|Fatal|Exited|signal" out/tests.log | cut -c1-400 | head -60; grep -cE "^\[[0-9]+/[0-9]+\] Testing" out/tests.log; tail -2 out/tests.log | cut -c1-300; exit $code
+      - name: Network and site checks with the command line
+        if: always()
+        timeout-minutes: 3
+        run: scripts/lab/network.sh
+      - name: Build the bundle
+        run: scripts/build-app.sh > out/bundle.log 2>&1 || { tail -40 out/bundle.log; exit 1; }; tail -5 out/bundle.log
+      - name: The app itself
+        timeout-minutes: 4
+        run: scripts/lab/app.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: spike, path: shots, retention-days: 1 }
+        with:
+          name: results
+          retention-days: 3
+          path: |
+            out
+            !out/home/tools
+            build/XDM.dmg
