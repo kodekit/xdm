@@ -2,7 +2,7 @@
 # The whole way in a browser as people have it, without any test switches: set the extension up by dragging its folder with the
 # mouse, then download a video and an ordinary file by clicking.   chrome.sh "Google Chrome" chrome
 . "$(dirname "$0")/common.sh"
-unset XDM_HOME; A=/Applications/XDM.app; H="$HOME/Library/Application Support/XDM"; C=$1; S=$2; mkdir -p out/shots
+clean; unset XDM_HOME; A=/Applications/XDM.app; H="$HOME/Library/Application Support/XDM"; C=$1; S=$2; [ -d "$A" ] || ditto build/XDM.app "$A"; xattr -dr com.apple.quarantine "$A" 2>/dev/null
 shot() { screencapture -x "out/shots/$S-$1.png"; }
 [ -x out/hand ] || swiftc -O scripts/lab/hand.swift -o out/hand || exit 1
 at() { place=$(T 12 out/hand where "$@"); echo "   ${*:2}: $place"; [ "${place#not}" = "$place" ]; }
@@ -20,4 +20,4 @@ at "$C" "Download" && do_ click $place; sleep 0.3; at "$C" "MP4"; shot list; do_
 at "$C" "the archive" && do_ click $place; sleep 3; shot archive
 ls -l ~/Downloads | tail -n +2; cmp ~/Downloads/A\ holiday\ film.mp4 Tests/XDMCoreTests/Fixtures/media/clip.mp4 && echo "the video is right"
 [ "$(shasum -a 256 ~/Downloads/big.zip | cut -c1-64)" = "$(cat out/big.sum)" ] && echo "the archive is right"; grep -c "GET /big.zip bytes" out/$S-page.log; cut -c1-90 out/$S-page.log | sort | uniq -c | sort -rn | head -12
-kill $SERVER; T 5 osascript -e "tell application \"$C\" to quit"; true
+kill $SERVER; T 5 osascript -e "tell application \"$C\" to quit"; clean; true

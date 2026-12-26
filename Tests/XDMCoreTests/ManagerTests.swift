@@ -1,6 +1,12 @@
 import XCTest
 @testable import XDMCore
 
+/// The FFmpeg that scripts/build-ffmpeg.sh made, wherever the build folder is.
+func useBuiltFFmpeg() {
+    let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../vendor/ffmpeg/ffmpeg").standardizedFileURL
+    if FileManager.default.isExecutableFile(atPath: built.path) { setenv("XDM_FFMPEG", built.path, 1) }
+}
+
 /// When the test clip turns white and when it beeps. Both happen exactly three seconds in.
 func flashAndBeep(_ file: URL) async throws -> (flash: Double, beep: Double) {
     let result = try await Subprocess.run(try Tools.requireFFmpeg(), [
@@ -22,8 +28,7 @@ final class ManagerTests: XCTestCase {
         Watchdog.start(for: name)
         (server, scratch) = (TestServer(), Scratch())
         fake = FakeYTDLP(scratch)
-        let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../vendor/ffmpeg/ffmpeg").standardizedFileURL
-        if FileManager.default.isExecutableFile(atPath: built.path) { setenv("XDM_FFMPEG", built.path, 1) }
+        useBuiltFFmpeg()
         manager = newManager()
     }
     override func tearDown() async throws {

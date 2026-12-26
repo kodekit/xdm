@@ -39,7 +39,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         scroll.borderType = .bezelBorder
         spinner.style = .spinning
         spinner.controlSize = .small
-        spinner.isDisplayedWhenStopped = false
+        spinner.isHidden = true
         options.placeholderString = "--write-subs --embed-thumbnail"
         options.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         status.preferredMaxLayoutWidth = 390
@@ -75,6 +75,8 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         grid.column(at: 0).xPlacement = .trailing
         grid.row(at: 0).rowAlignment = .none
         grid.cell(atColumnIndex: 0, rowIndex: 0).yPlacement = .top
+        grid.row(at: 3).center()
+        grid.row(at: 4).center()
 
         let buttons = NSStackView(views: [later, NSView(), cancel, start]), box = NSView()
         for view in [grid!, buttons] {
@@ -143,7 +145,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         links = new
         found = nil
         looking?.cancel()
-        spinner.stopAnimation(nil)
+        spin(false)
         fillQualities()
         switch new.count {
         case 0: say(text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Paste one or more links." : "There is no web address in this text.")
@@ -158,9 +160,15 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         resize()
     }
 
+    /// The text moves to the left edge while there is nothing to wait for.
+    private func spin(_ isBusy: Bool) {
+        spinner.isHidden = !isBusy
+        if isBusy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+    }
+
     private func look(at link: URL) {
+        spin(true)
         say("Looking at the link…")
-        spinner.startAnimation(nil)
         let extra = extra
         looking = Task {
             try? await Task.sleep(nanoseconds: 300_000_000) // the user may still be typing
@@ -168,6 +176,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
             do {
                 let what = try await model.manager.look(link, ytdlpOptions: extra)
                 guard !Task.isCancelled else { return }
+                spin(false)
                 found = (link, extra, what)
                 switch what {
                 case .file(let info): say([info.filename, info.total.map(Format.bytes), info.resumable ? nil : "cannot be resumed"].compactMap { $0 }.joined(separator: " · "))
@@ -177,9 +186,9 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
                 fillQualities()
             } catch {
                 guard !Task.isCancelled else { return }
+                spin(false)
                 say(error.localizedDescription, isError: true)
             }
-            spinner.stopAnimation(nil)
         }
     }
 

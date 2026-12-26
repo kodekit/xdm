@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 import XDMCore
 
 /// One download: icon, name, progress, a line of details and a button.
@@ -8,14 +7,13 @@ final class DownloadCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("download")
     var onButton: () -> Void = {}
 
-    private let icon = NSImageView(), name = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
+    private let icon = KindIcon(), name = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
     private let bar = SegmentBar(), button = NSButton()
-    private static var icons: [String: NSImage] = [:]
 
     init() {
         super.init(frame: .zero)
         identifier = Self.id
-        (textField, imageView) = (name, icon)
+        textField = name
         name.font = .systemFont(ofSize: 13, weight: .medium)
         name.lineBreakMode = .byTruncatingMiddle
         detail.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -36,7 +34,7 @@ final class DownloadCell: NSTableCellView {
         }
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 32), icon.heightAnchor.constraint(equalToConstant: 32),
+            icon.widthAnchor.constraint(equalToConstant: 30), icon.heightAnchor.constraint(equalToConstant: 30),
             lines.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), lines.centerYAnchor.constraint(equalTo: centerYAnchor),
             lines.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -10),
             name.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor), detail.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
@@ -63,7 +61,7 @@ final class DownloadCell: NSTableCellView {
         isFailed = item.state == .failed
         bar.show(item, activity)
         bar.isHidden = item.state == .completed || (item.state == .failed && item.received == 0)
-        icon.image = Self.icon(for: item)
+        icon.kind = item.category
 
         let (symbol, action): (String, String)
         switch item.state {
@@ -78,14 +76,46 @@ final class DownloadCell: NSTableCellView {
             button.toolTip = action
         }
     }
+}
 
-    private static func icon(for item: Item) -> NSImage {
-        let name = item.file?.lastPathComponent ?? item.name ?? item.title
-        var type = (name as NSString).pathExtension.lowercased()
-        if case .media(let want) = item.source, item.file == nil { type = want.kind == .video ? "mp4" : want.kind.rawValue }
-        if let known = icons[type] { return known }
-        let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: type) ?? .data)
-        icons[type] = icon
-        return icon
+/// The kind of a download as a coloured tile. Asking the system for the icon of a file type can block the app,
+/// and what it returns for most of them is a blank page.
+@MainActor
+final class KindIcon: NSView {
+    private let picture = NSImageView()
+    var kind: XDMCore.Category? { didSet { if kind != oldValue { show() } } }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.cornerCurve = .continuous
+        picture.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+        picture.contentTintColor = .white
+        picture.translatesAutoresizingMaskIntoConstraints = false
+        picture.setAccessibilityElement(false)
+        addSubview(picture)
+        NSLayoutConstraint.activate([picture.centerXAnchor.constraint(equalTo: centerXAnchor), picture.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func show() {
+        guard let kind else { return }
+        picture.image = .symbol(Filter.kind(kind).look.symbol)
+        needsDisplay = true
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        let color: NSColor
+        switch kind {
+        case .video: color = .systemIndigo
+        case .music: color = .systemPink
+        case .documents: color = .systemBlue
+        case .programs: color = .systemTeal
+        case .archives: color = .systemBrown
+        case .other, nil: color = .systemGray
+        }
+        layer?.backgroundColor = color.cgColor
     }
 }

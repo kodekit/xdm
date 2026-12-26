@@ -44,11 +44,11 @@ final class HTTPDownloadTests: XCTestCase {
         server.route("/uneven") { request, response in
             let range = request.range!, end = min(range.to ?? data.count - 1, data.count - 1)
             response.head(206, ["Content-Length": "\(end - range.from + 1)", "Content-Range": "bytes \(range.from)-\(end)/\(data.count)"])
-            var sent = range.from
+            var sent = range.from, pace = Pace()
             while sent <= end {
                 let piece = min(16_000, end - sent + 1)
                 guard response.write(data.subdata(in: sent..<sent + piece)) else { return response.hangUp() }
-                usleep(sent < 2_000_000 ? 4_000 : 32_000) // 4 MB/s, then 0.5 MB/s
+                pace.wait(sent < 2_000_000 ? 0.004 : 0.032) // 4 MB/s, then 0.5 MB/s
                 sent += piece
             }
         }
@@ -255,12 +255,12 @@ final class HTTPDownloadTests: XCTestCase {
             var headers = ["Accept-Ranges": "bytes", "Content-Length": "\(end - range.from + 1)"]
             if range.from > 0 { headers["Content-Range"] = "bytes \(range.from)-\(end)/\(data.count)" }
             response.head(range.from > 0 ? 206 : 200, headers)
-            var at = range.from
+            var at = range.from, pace = Pace()
             while at <= end {
                 let piece = min(30_000, end - at + 1)
                 guard response.write(data.subdata(in: at..<at + piece)) else { return response.hangUp() }
                 at += piece
-                usleep(20_000)
+                pace.wait(0.02)
             }
         }
         let start = Date()

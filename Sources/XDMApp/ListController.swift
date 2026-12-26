@@ -5,7 +5,7 @@ import XDMCore
 @MainActor
 final class ListController: NSViewController {
     private let model = Model.shared
-    private let table = Table()
+    let table = Table()
     private let empty = EmptyView()
     private var rows: [Item] = []
 

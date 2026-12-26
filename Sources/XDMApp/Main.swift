@@ -68,7 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let server = BridgeServer { [weak self] request in
             let work = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Answering the browser")
             defer { ProcessInfo.processInfo.endActivity(work) }
-            await self?.asked(request)
+            // Without waiting for it: a busy interface must not hold up the browser.
+            DispatchQueue.main.async { [weak self] in self?.asked(request) }
             return await manager.answer(request)
         }
         do {

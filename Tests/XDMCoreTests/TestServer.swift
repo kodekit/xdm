@@ -114,6 +114,7 @@ final class TestServer: @unchecked Sendable {
                 let id = self.connections
                 self.lock.unlock()
                 let thread = Thread { [weak self] in self?.handle(client, id); close(client) }
+                thread.qualityOfService = .userInteractive // otherwise macOS may stretch its short pauses by 75 ms
                 thread.start()
             }
         }
@@ -164,14 +165,14 @@ final class TestServer: @unchecked Sendable {
             }
             let stop = cutHere ? min(serving.cutAfter!, body.count) : body.count
             let step = serving.rate.map { max($0 / 50, 256) } ?? 64 << 10
-            var sent = 0
+            var sent = 0, pace = Pace()
             while sent < stop {
                 let piece = body.subdata(in: sent..<min(sent + step, stop))
                 if serving.chunked { response.write(Data("\(String(piece.count, radix: 16))\r\n".utf8)) }
                 guard response.write(piece) else { return response.hangUp() }
                 if serving.chunked { response.write(Data("\r\n".utf8)) }
                 sent += piece.count
-                if let rate = serving.rate { usleep(UInt32(Double(piece.count) / Double(rate) * 1e6)) }
+                if let rate = serving.rate { pace.wait(Double(piece.count) / Double(rate)) }
             }
             if sent < body.count { return response.hangUp() }
             if serving.chunked { response.write(Data("0\r\n\r\n".utf8)) }
@@ -206,6 +207,18 @@ final class TestServer: @unchecked Sendable {
             lock.unlock()
             if let handler { handler(request, response) } else { response.send(404) }
         }
+    }
+}
+
+/// Pauses that follow the clock: when one takes longer than it should, the next ones are shorter. On macOS every
+/// short sleep takes longer than it should, and hundreds of them would add up to seconds.
+struct Pace {
+    private var due = ProcessInfo.processInfo.systemUptime
+
+    mutating func wait(_ seconds: Double) {
+        let now = ProcessInfo.processInfo.systemUptime
+        due = max(due, now - 0.1) + seconds
+        if due > now { usleep(UInt32((due - now) * 1e6)) }
     }
 }
 

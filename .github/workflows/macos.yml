@@ -15,9 +15,11 @@ jobs:
         timeout-minutes: 7
         run: |
           mkdir -p out; T() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          nohup scripts/lab/warm.sh > out/warm.log 2>&1 < /dev/null &
+          warm=$!
           (T 380 swift build --build-tests --scratch-path /tmp/tests > out/tests-build.log 2>&1; echo "exit $? after $SECONDS s" >> out/tests-build.log) > /dev/null 2>&1 &
           (T 380 swift build -c release --arch x86_64 > out/app-build.log 2>&1; echo "exit $? after $SECONDS s" >> out/app-build.log) > /dev/null 2>&1 &
-          wait
+          wait $(jobs -p | grep -vx $warm)
           for f in tests-build app-build; do echo "== $f: $(tail -1 out/$f.log)"; grep -hE "^/.*(error|warning):|^error" out/$f.log | sed 's#.*/xdm/xdm/##' | sort -u | cut -c1-300 | head -60; done
           grep -q "exit 0" out/app-build.log && grep -q "exit 0" out/tests-build.log
       - uses: actions/cache/restore@v4
@@ -49,14 +51,18 @@ jobs:
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 5
         run: scripts/lab/app.sh
+      - name: The browser tests with the app
+        if: always() && steps.app.outcome == 'success'
+        timeout-minutes: 4
+        run: scripts/lab/browser.sh
       - name: The app as someone downloads it
         if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: scripts/lab/first.sh
       - name: Google Chrome as people have it
         if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 2
-        run: scripts/lab/chrome.sh "Google Chrome" chrome
+        timeout-minutes: 3
+        run: cat out/warm.log; scripts/lab/chrome.sh "Google Chrome" chrome
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -65,4 +71,5 @@ jobs:
           path: |
             out
             !out/home/tools
+            !out/pw
             build/XDM.dmg

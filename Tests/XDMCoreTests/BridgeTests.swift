@@ -12,6 +12,7 @@ final class BridgeTests: XCTestCase {
         Watchdog.start(for: name)
         (web, scratch) = (TestServer(), Scratch())
         fake = FakeYTDLP(scratch)
+        useBuiltFFmpeg()
         var settings = Settings()
         settings.folder = scratch["downloads"]
         let manager = DownloadManager(settings: settings, store: Paths.store, prober: Prober(folder: scratch["lookups"]))

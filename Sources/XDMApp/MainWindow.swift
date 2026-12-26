@@ -24,7 +24,7 @@ enum Filter: Equatable {
         case .kind(.documents): return ("Documents", "doc.text")
         case .kind(.programs): return ("Programs", "app.badge")
         case .kind(.archives): return ("Archives", "archivebox")
-        case .kind(.other): return ("Other", "questionmark.folder")
+        case .kind(.other): return ("Other", "doc")
         }
     }
 }
@@ -51,6 +51,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.drawsBackground = false
         view = scroll
         table.selectRowIndexes([0], byExtendingSelection: false)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        table.sizeLastColumnToFit()
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -104,6 +109,7 @@ final class MainWindow: NSWindowController, NSToolbarDelegate {
         window.minSize = NSSize(width: 580, height: 320)
         window.center()
         window.setFrameAutosaveName("Main")
+        window.initialFirstResponder = list.table
         super.init(window: window)
         sidebar.onSelect = { [weak list] in list?.filter = $0 }
 

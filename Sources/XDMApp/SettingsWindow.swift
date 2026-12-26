@@ -50,6 +50,7 @@ class Pane: NSViewController {
         grid.rowSpacing = 12
         grid.columnSpacing = 8
         grid.rowAlignment = .firstBaseline
+        for (i, row) in rows.enumerated() where row[1] is FolderChooser { grid.row(at: i).center() }
         grid.column(at: 0).xPlacement = .trailing
         grid.translatesAutoresizingMaskIntoConstraints = false
         let box = NSView()

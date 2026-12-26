@@ -1,48 +1,38 @@
 #!/bin/bash
 # Works the finished app the way a person does, and takes pictures.
 . "$(dirname "$0")/common.sh"
-APP=$ROOT/build/XDM.app RUN=$APP/Contents/MacOS/XDM CLI=$APP/Contents/Helpers/xdm
-export XDM_HOME=$ROOT/out/home; mkdir -p "$XDM_HOME" out/files out/shots
-ui() { T 15 osascript -e "tell application \"System Events\" to tell process \"XDM\" to $1" 2>&1; }
-shot() { screencapture -x "out/shots/$1.png"; }
+APP=$ROOT/build/XDM.app RUN=$APP/Contents/MacOS/XDM CLI=$APP/Contents/Helpers/xdm G=https://dl.google.com/go
+export XDM_HOME=$ROOT/out/home; mkdir -p "$XDM_HOME" out/files; clean
 until_socket() { for i in $(seq 100); do [ -S "$XDM_HOME/xdm.sock" ] && "$CLI" add 2>&1 | grep -qv "not running" && break; sleep 0.1; done; }
-use() { echo "$1: $(ps -o rss=,%cpu= -p $2 | awk '{printf "%d MB resident, %s %% CPU", $1/1024, $2}'), footprint $(footprint -p $2 2>/dev/null | grep -m1 -oE 'Footprint: [0-9.]+ [KMG]B')"; }
+use() { echo "$1: $(ps -o rss= -p $2 | awk '{printf "%d MB resident", $1/1024}'), footprint $(T 10 footprint -p $2 2>/dev/null | grep -m1 -oE 'Footprint: [0-9.]+ [KMG]B')"; }
+# watch NAME SECONDS PID COMMAND...: if the command takes longer than that, says so and records what the app is doing
+watch() { local n=$1 t=$2 p=$3; shift 3; local s=$(now); "$@" & local w=$!; (sleep $t; kill -0 $w 2>/dev/null && { echo "SLOW: $n"; look_into $p slow-$n; shot slow-$n; }) & local k=$!; wait $w; echo "$n: $(since $s)"; kill $k 2>/dev/null; }
+alive() { kill -0 $PID 2>/dev/null; }
+states() { python3 -c "import json;print([(i['title'][:24],i['state'],i['received'],i.get('error','')) for i in json.load(open('$XDM_HOME/downloads.json'))])"; }
 
-echo "== size"; du -sh "$APP" build/XDM.dmg; ls -l "$APP"/Contents/MacOS "$APP"/Contents/Helpers | awk 'NF>8{print $5,$9}'; lipo -archs "$RUN" "$APP"/Contents/Helpers/*; codesign -dv "$APP" 2>&1 | grep -E "Identifier|Signature|flags"
-
-echo "== window"
-cat > "$XDM_HOME/settings.json" <<J
-{"folder":"file://$ROOT/out/files/","speedLimit":4000000,"updatesYTDLP":false,"showsNotifications":true}
-J
-start=$(date +%s); "$RUN" > out/run.log 2>&1 & PID=$!
-until_socket; echo "ready after about $(($(date +%s) - start)) s"; sleep 1.5; use "idle with window" $PID; shot empty
-G=https://dl.google.com/go
-"$CLI" add "$G/go1.25.0.linux-arm64.tar.gz" "$G/go1.25.0.windows-amd64.zip" "https://www.facebook.com/watch/?v=647537299265662" "$G/nothing-here.zip" "https://www.instagram.com/p/aye83DjauH/" "$G/go1.25.0.src.tar.gz"
-sleep 7; ui 'set frontmost to true'; use "downloading" $PID; shot main
-ui 'get {position, size, title} of window 1'; T 15 osascript -e 'tell application "System Events" to tell process "XDM" to get {role, title, description, value} of every UI element of window 1' 2>&1 | cut -c1-600
+swiftc -O scripts/lab/icons.swift -o out/icons && T 100 out/icons
+echo "== yt-dlp"; "$CLI" update
+echo "{\"folder\":\"file://$ROOT/out/files/\",\"speedLimit\":4000000,\"updatesYTDLP\":false}" > "$XDM_HOME/settings.json"
+s=$(now); "$RUN" -NSApplicationCrashOnExceptions YES > out/run.log 2>&1 & PID=$!
+until_socket; echo "ready after $(since $s)"; sleep 1; use "idle with window" $PID; shot empty
+watch add1 3 $PID "$CLI" add "$G/go1.25.0.linux-arm64.tar.gz"
+watch add5 3 $PID "$CLI" add "$G/go1.25.0.windows-amd64.zip" "https://www.facebook.com/watch/?v=647537299265662" "$G/nothing-here.zip" "https://www.instagram.com/p/aye83DjauH/" "$G/go1.25.0.src.tar.gz"
+sleep 6; ui 'set frontmost to true'; use "downloading" $PID; shot main
 ui 'key code 125'; ui 'key code 125'; sleep 0.4; shot selected; ui 'keystroke space'; sleep 1; shot paused; ui 'keystroke space'
+echo "== add"; ui 'keystroke "n" using command down'; sleep 0.8; ui 'keystroke "https://www.instagram.com/p/aye83DjauH/"'; sleep 0.6; shot add-looking; sleep 5; shot add-found
+ui 'key code 53'; sleep 0.5; ui 'keystroke "," using command down'; sleep 1; shot settings-general; ui 'keystroke "w" using command down'; sleep 0.4
+echo "== quit while downloading"; watch key 4 $PID ui 'keystroke "q" using command down'; sleep 1; shot quit-question; ui 'key code 36'; sleep 2.5
+if alive; then echo "STILL RUNNING"; look_into $PID quit; shot quit; T 10 osascript -e 'tell application "XDM" to quit' 2>&1; sleep 2; alive && { echo "STILL RUNNING after an Apple event"; kill -9 $PID; }; fi
+wait $PID; echo "gone, exit $?"; states
 
-echo "== add"
-ui 'keystroke "n" using command down'; sleep 0.8; shot add-empty; ui 'keystroke "https://www.facebook.com/watch/?v=647537299265662"'; sleep 6; shot add-found
-ui 'click pop up button 1 of window 1' & U=$!; sleep 1.5; shot add-qualities; ui 'key code 53'; wait $U
-ui 'key code 53'; sleep 0.5
-echo "== settings"
-ui 'keystroke "," using command down'; sleep 1; shot settings-general
-for pane in Downloads Videos Browser; do ui "click button \"$pane\" of toolbar 1 of window 1"; sleep 0.9; shot "settings-$pane"; done
-ui 'keystroke "w" using command down'
-echo "== menu bar"; ui 'click menu bar item 1 of menu bar 2' & U=$!; sleep 1.5; shot menubar; ui 'key code 53'; wait $U
-echo "== dark"; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 1.2; shot dark
-ui 'keystroke "," using command down'; sleep 1; shot dark-settings; ui 'keystroke "w" using command down'; osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'
-echo "== quit"; ui 'keystroke "q" using command down'; sleep 1; shot quit; ui 'key code 36'; sleep 2; kill -0 $PID 2>/dev/null && echo "STILL RUNNING" || echo "gone"
-python3 -c "import json;print([(i['title'][:40],i['state'],i['received'],i.get('error','')) for i in json.load(open('$XDM_HOME/downloads.json'))])"
-echo "== again, hidden, with everything resumed"
-sed -i '' 's/4000000/0/' "$XDM_HOME/settings.json"; "$RUN" --background > out/run2.log 2>&1 & PID=$!; until_socket; sleep 2; ui 'get {visible, count of windows}'; use "idle in the menu bar" $PID
-"$CLI" add "$G/go1.25.0.darwin-amd64.pkg"; sleep 3; open -g "$APP" --args --background; sleep 1; ui 'count of windows'; shot reopened; kill $PID; ls -l out/files | cut -c1-150
-top -l 1 -n 5 -o mem -stats pid,command,cpu,mem | tail -6
-cat out/run.log out/run2.log | head -20
+echo "== again, hidden, and everything resumed"; sed -i '' 's/4000000/0/' "$XDM_HOME/settings.json"
+"$RUN" --background -NSApplicationCrashOnExceptions YES > out/run2.log 2>&1 & PID=$!; until_socket; sleep 2; echo "windows: $(ui 'count windows')"; use "in the menu bar" $PID
+c=$(ps -o cputime= -p $PID); sleep 10; echo "processor time while idle for 10 s: $c -> $(ps -o cputime= -p $PID)"
+"$CLI" add "$G/go1.25.0.src.tar.gz.sha256"; sleep 1; echo "windows: $(ui 'count windows')"; T 15 open "$APP"; sleep 1.5; echo "after opening it: $(ui 'count windows')"
+ui 'click menu item "Resume All" of menu 1 of menu bar item "Downloads" of menu bar 1' > /dev/null; sleep 12; shot resumed; states
+curl -s "$G/go1.25.0.windows-amd64.zip" | cmp - out/files/go1.25.0.windows-amd64.zip && echo "the resumed file is right"; ls -l out/files | cut -c1-150
+echo "== quit while idle"; ui 'keystroke "q" using command down'; sleep 2.5; if alive; then echo "STILL RUNNING"; look_into $PID quit2; shot quit2; kill -9 $PID; fi; wait $PID; echo "gone, exit $?"
 
-echo "== browser, with the app"
-(mkdir -p out/pw && cd out/pw && npm i --silent playwright-core > /dev/null 2>&1); export PLAYWRIGHT=$ROOT/out/pw/node_modules/playwright-core
-export XDM_BROWSER="/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" XDM_APP=$RUN XDM_BIN=$APP/Contents/Helpers XDM_FFMPEG=$ROOT/vendor/ffmpeg/ffmpeg
-unset XDM_HOME; SHOTS=out/shots T 100 scripts/test-browser.sh; echo "exit $?"
-rm -rf out/pw out/files; true
+echo "== what the start spends its time on"; T 20 sudo -n sample XDM 3 -wait -mayDie -file out/launch.txt > /dev/null 2>&1 & sleep 1; "$RUN" > out/run3.log 2>&1 & PID=$!; sleep 6
+T 10 osascript -e 'tell application "XDM" to quit' 2>&1; sleep 2; alive && { echo "STILL RUNNING after an Apple event"; look_into $PID quit3; kill -9 $PID; }; wait $PID; echo "gone, exit $?"
+cat out/run.log out/run2.log out/run3.log | head -20; mkdir -p out/crashes; cp ~/Library/Logs/DiagnosticReports/*XDM* out/crashes/ 2>/dev/null; ls out/crashes; clean; rm -rf out/files; true

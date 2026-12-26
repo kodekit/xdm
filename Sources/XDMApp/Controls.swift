@@ -36,6 +36,12 @@ extension NSImage {
     }
 }
 
+extension NSGridRow {
+    /// For rows whose content is no text and has no baseline to line up with.
+    @MainActor
+    func center() { (rowAlignment, yPlacement) = (.none, .center) }
+}
+
 @MainActor
 func note(_ text: String) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: text)
@@ -59,15 +65,15 @@ final class FolderChooser: NSStackView {
         spacing = 6
         label.lineBreakMode = .byTruncatingMiddle
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        icon.image = .symbol("folder.fill")
+        icon.contentTintColor = .controlAccentColor
+        icon.setAccessibilityElement(false)
         setViews([icon, label, NSButton(title: "Choose…", target: nil, action: nil).whenUsed { [weak self] in self?.choose() }], in: .leading)
         show()
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private func show() {
-        icon.image = NSWorkspace.shared.icon(forFile: folder.path)
         label.stringValue = (folder.path as NSString).abbreviatingWithTildeInPath
         label.toolTip = folder.path
     }
