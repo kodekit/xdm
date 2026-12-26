@@ -3,7 +3,8 @@
 //   hand read "Google Chrome" "Address and search bar"    prints all its texts
 //   hand tree Finder                                prints what can be seen, for finding out why something was not found
 //   hand press NotificationCenter Allow             uses a button, or what an element offers under that name
-//   hand move X Y · hand click X Y · hand drag X1 Y1 X2 Y2 · hand drop X Y
+//   hand move X Y · hand click X Y · hand drop X Y
+//   hand drag X1 Y1 X2 Y2 PROGRAM TEXT             lets go as soon as the program shows this text, or gives up properly
 //   hand window XDM                                 prints the number of its largest window, for screencapture -l
 //   hand display 960 540 2                          a screen of that many points with so many pixels per point
 import AppKit
@@ -51,7 +52,7 @@ func mouse(_ type: CGEventType, _ x: Double, _ y: Double, clicks: Int64 = 1) {
 
 switch words.first {
 case "where":
-    let app = program(words[1]), end = Date() + 8
+    let app = program(words[1]), end = Date() + (Double(ProcessInfo.processInfo.environment["PATIENCE"] ?? "") ?? 8)
     while Date() < end {
         var found: CGRect?
         walk(app) { element, _ in
@@ -87,10 +88,25 @@ case "drag":
     mouse(.mouseMoved, x1, y1); usleep(300_000); mouse(.leftMouseDown, x1, y1); usleep(500_000)
     // The Finder needs a while to begin a drag here. Letting go before it has begun leaves the thing hanging in the air.
     for i in 1...6 { mouse(.leftMouseDragged, x1 + Double(i) * 2, y1 + Double(i) * 2); usleep(40_000) }
-    hold(2.5, x1 + 12, y1 + 12)
-    for i in 1...25 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 25, y1 + (y2 - y1) * Double(i) / 25); usleep(20_000) }
-    hold(2.5, x2, y2)
-    mouse(.leftMouseUp, x2, y2); usleep(300_000)
+    /// Pictures of dragged things are windows on a level of their own.
+    func inTheAir() -> Int { (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).filter { $0["kCGWindowLayer"] as? Int == Int(CGWindowLevelForKey(.draggingWindow)) }.count }
+    let begin = Date()
+    func note(_ text: String) { print(String(format: "%.1f s: %@", Date().timeIntervalSince(begin), text)) }
+    hold(1, x1 + 12, y1 + 12)
+    while inTheAir() == 0, Date().timeIntervalSince(begin) < 10 { hold(0.3, x1 + 12, y1 + 12) }
+    note("in the air: \(inTheAir())")
+    for i in 1...40 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 40, y1 + (y2 - y1) * Double(i) / 40); usleep(20_000) }
+    nonisolated(unsafe) var isNoticed = false
+    let app = program(words[5]), text = words[6]
+    Thread.detachNewThread { while !isNoticed { walk(app) { element, _ in if texts(element).contains(text) { isNoticed = true }; return isNoticed }; usleep(200_000) } }
+    while !isNoticed, Date().timeIntervalSince(begin) < 30 { hold(0.3, x2, y2) }
+    note(isNoticed ? "the program shows: \(text)" : "the program has not noticed anything")
+    if isNoticed { hold(0.6, x2, y2) } else {
+        for down in [true, false] { CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap); usleep(80_000) }
+    }
+    mouse(.leftMouseUp, x2, y2); usleep(1_500_000)
+    note("still in the air: \(inTheAir())")
+    exit(isNoticed ? 0 : 1)
 case "drop": mouse(.leftMouseUp, numbers[0], numbers[1]); usleep(300_000)
 case "press":
     var known: Set<String> = [], isDone = false

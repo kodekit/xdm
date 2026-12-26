@@ -191,16 +191,15 @@ final class HTTPDownloadTests: XCTestCase {
         let data = sampleData(3_000_000)
         let served = Locked(0)
         server.route("/signed") { request, response in
-            let range = request.range!, end = min(range.to ?? data.count - 1, data.count - 1)
-            guard served.current < 1_000_000 else { return response.send(403) }
-            response.head(206, ["Content-Length": "\(end - range.from + 1)", "Content-Range": "bytes \(range.from)-\(end)/\(data.count)"])
-            let piece = data.subdata(in: range.from..<min(range.from + 250_000, end + 1))
-            served.with { $0 += piece.count }
-            response.write(piece)
-            response.hangUp()
+            let from = request.range!.from, to = min(request.range!.to ?? .max, from + 249_999, data.count - 1)
+            guard served.with({ $0 += 1; return $0 }) <= 4 else { return response.send(403) }
+            // Less than was asked for, but not cut off: what a broken connection had already brought may be lost on a Mac.
+            response.send(206, ["Content-Range": "bytes \(from)-\(to)/\(data.count)"], data.subdata(in: from..<to + 1))
         }
-        let failure = await error { _ = try await self.download("/signed", connections: 2, retries: 4).run() }
+        let first = download("/signed", connections: 2, retries: 4)
+        let failure = await error { _ = try await first.run() }
         XCTAssertEqual((failure as? XDMError)?.kind, .expired)
+        XCTAssertEqual(first.progress.received, 1_000_000)
         server.file("/fresh", data)
         let second = download("/fresh")
         _ = try await second.run()

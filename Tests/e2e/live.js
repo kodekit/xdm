@@ -20,7 +20,7 @@ async function main() {
   await page.goto(address, { waitUntil: 'domcontentloaded', timeout: 40_000 });
   step = 'wait for a video';
   await until('a video', () => page.evaluate(selector => {
-    const v = [...document.querySelectorAll(selector)].find(v => v.getBoundingClientRect().width >= 200 && (v.currentSrc || v.src || v.srcObject));
+    const v = [...document.querySelectorAll(selector)].find(v => v.getBoundingClientRect().width >= 200); // Facebook's is empty until you sign in
     if (v) { v.muted = true; v.play().catch(() => {}); v.setAttribute('data-test', 'here'); }
     return !!v;
   }, selector).catch(() => false), 25_000);

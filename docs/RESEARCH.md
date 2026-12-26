@@ -73,8 +73,12 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 ## FFmpeg
 
 Joining picture and sound and converting to MP3 needs FFmpeg. The usual ready-made build for Intel
-Macs has 82 MB and is under the GPL. `scripts/build-ffmpeg.sh` builds one with only what XDM uses: 5 MB, LGPL, no
+Macs has 82 MB and is under the GPL. `scripts/build-ffmpeg.sh` builds one with only what XDM uses: 6 MB, LGPL, no
 network access.
+
+Facebook has many sizes only as VP9 with AAC. *Measured*: without its decoder for VP9, FFmpeg joins them into an MP4 that
+does not describe the picture (an empty `vpcC` box), calls that a success, and Chrome refuses the file. Nothing is
+decoded for the joining, but the decoder has to be there.
 
 ## Sources
 

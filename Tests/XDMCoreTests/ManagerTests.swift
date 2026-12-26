@@ -136,6 +136,7 @@ final class ManagerTests: XCTestCase {
 
     func testStrayPartsAreCleared() async throws {
         let known = item("/a"), files = FileManager.default
+        await manager.tidying?.value // this one knows of none of the following
         await manager.add(known, start: false)
         await manager.shutDown()
         for (name, days) in [(known.id.uuidString, 30.0), ("old", 8), ("new", 1)] {
@@ -145,8 +146,7 @@ final class ManagerTests: XCTestCase {
             try files.setAttributes([.modificationDate: Date().addingTimeInterval(-days * 86_400)], ofItemAtPath: folder.path)
         }
         manager = newManager()
-        while leftovers().contains("old") { try await Task.sleep(nanoseconds: 20_000_000) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await manager.tidying?.value
         XCTAssertEqual(Set(leftovers()), [known.id.uuidString, "new"])
     }
 

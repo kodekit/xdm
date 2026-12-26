@@ -24,6 +24,8 @@ public actor DownloadManager {
     private var ticker: Task<Void, Never>?
     private var pendingSave: Task<Void, Never>?
     private var isShuttingDown = false
+    /// Clears away what crashes left behind. Runs once, at the start.
+    nonisolated let tidying: Task<Void, Never>?
     public private(set) var settings: Settings
 
     private let latest = Locked(Snapshot())
@@ -47,9 +49,9 @@ public actor DownloadManager {
                 try? FileManager.default.moveItem(at: store, to: store.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))"))
             }
         }
+        tidying = store == Paths.store ? Task.detached(priority: .utility) { [list] in Self.removeStrays(besides: list) } : nil
         items = list
         latest.with { $0 = Snapshot(items: list) }
-        if store == Paths.store { Task.detached(priority: .utility) { [list] in Self.removeStrays(besides: list) } }
     }
 
     /// Partial files of downloads that are not on the list, left behind by a crash. The command line keeps its own here

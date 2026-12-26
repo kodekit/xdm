@@ -41,18 +41,17 @@ jobs:
           scripts/test-browser.sh
       # LAB begin
       - name: "Lab: Google Chrome as people have it"
-        id: walk
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 5
         run: mkdir -p out; scripts/lab/chrome.sh "Google Chrome" chrome
-      - name: "Lab: what macOS can play"
+      - name: "Lab: what arrives when a server hangs up"
+        if: always() && steps.app.outcome == 'success'
+        timeout-minutes: 2
+        run: mkdir -p out; swiftc -O scripts/lab/cut.swift -o out/cut && out/cut
+      - name: "Lab: dragging the folder into the browser"
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 3
-        run: scripts/lab/plays.sh
-      - name: "Lab: Google Chrome once more"
-        if: always() && steps.walk.outcome == 'failure'
-        timeout-minutes: 4
-        run: scripts/lab/chrome.sh "Google Chrome" chrome2 --disable-gpu
+        run: scripts/lab/drag.sh
       - uses: actions/upload-artifact@v7
         if: always()
         with:
