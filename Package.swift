@@ -13,7 +13,7 @@ var targets: [Target] = [
     .target(name: "XDMCore"),
     .executableTarget(name: "xdm-cli", dependencies: ["XDMCore"]),
     .executableTarget(name: "xdm-host"),
-    .testTarget(name: "XDMCoreTests", dependencies: ["XDMCore"]),
+    .testTarget(name: "XDMCoreTests", dependencies: ["XDMCore"], resources: [.copy("Fixtures")]),
 ]
 
 #if os(macOS)

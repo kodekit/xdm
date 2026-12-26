@@ -4,6 +4,7 @@ import Foundation
 ///
 /// The bytes go straight to their final offset in a part file. A small JSON file beside it records
 /// which ranges are done, so a pause, crash or reboot loses at most a couple of seconds of work.
+/// Running a finished download again returns at once. Both files are the caller's to remove.
 public final class HTTPDownload: @unchecked Sendable {
     public struct Options: Sendable {
         public var connections: Int
@@ -165,17 +166,17 @@ public final class HTTPDownload: @unchecked Sendable {
         var result = result
         if file >= 0 {
             if case .success = result, fsync(file) != 0 { result = .failure(diskError()) }
-            if case .failure = result, let state { Self.write(state, for: part, after: file) }
+            // Also kept after success: whoever uses the file may be interrupted and ask for it again.
+            if let state { Self.write(state, for: part, after: file) }
             close(file)
             file = -1
         }
-        if case .success = result { try? FileManager.default.removeItem(at: Self.stateFile(for: part)) }
         publish()
         continuation.resume(with: result)
     }
 
     private var state: Saved? {
-        guard let info, var map, info.resumable else { return nil }
+        guard let info, var map, info.resumable || map.isComplete else { return nil }
         map.releaseAll()
         return Saved(info: info, map: map)
     }
@@ -519,6 +520,9 @@ public final class HTTPDownload: @unchecked Sendable {
         if let error { return failed(lane, error) }
         if isStreaming {
             info?.total = streamed
+            var whole = SegmentMap(total: streamed)
+            whole.advance(0, by: streamed)
+            map = whole
             if let info { finish(.success(info)) }
             return
         }
@@ -529,6 +533,7 @@ public final class HTTPDownload: @unchecked Sendable {
 
     private func failed(_ lane: Lane, _ error: Error) {
         guard continuation != nil else { return }
+        Log.debug("connection of \(lanes.count) failed: \(error) \(Log.name(resolved ?? url))")
         lane.connection.cancel()
         lane.failures += 1
         failuresSinceProgress += 1

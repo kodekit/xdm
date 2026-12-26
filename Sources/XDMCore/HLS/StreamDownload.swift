@@ -22,6 +22,8 @@ public final class StreamDownload: @unchecked Sendable {
         public var received: Int64 = 0
         /// Estimated from the pieces finished so far.
         public var total: Int64?
+        /// Share of the playing time that is done; nil for a live stream.
+        public var fraction: Double?
         public var finishedPieces = 0
         public var pieces = 0
         /// Playing time already saved.
@@ -267,6 +269,7 @@ public final class StreamDownload: @unchecked Sendable {
                 return refresh()
             } catch {
                 attempt += 1
+                Log.debug("piece \(index), attempt \(attempt): \(error) \(Log.name(piece.url))")
                 if let status = (error as? HTTPStatusError)?.status, [404, 410].contains(status), attempt >= 3, allowMissing(index) { return refresh() }
                 try await Self.backOff(after: error, attempt: attempt, limit: 10)
                 // A fresh connection may be routed to a healthier server.
@@ -348,6 +351,7 @@ public final class StreamDownload: @unchecked Sendable {
                 counted.with { $0 += Int64(data.count) }
                 state.with { $0.progress.received += Int64(data.count) }
             }
+            if let range, counted.current != range.upperBound - range.lowerBound { throw URLError(.networkConnectionLost) }
             if let decryptor { try file.write(decryptor.finish()) }
             try file.close()
             try Self.repairDisguise(temporary)
@@ -547,9 +551,11 @@ public final class StreamDownload: @unchecked Sendable {
             s.progress.finishedPieces = s.done.count
             s.progress.seconds = s.doneSeconds
             s.progress.connections = max(0, min(connections, s.pieces.count - s.done.count - s.missing.count) - waiting)
-            guard !s.progress.isLive, s.done.count > 0 else { return }
+            guard !s.progress.isLive, !s.pieces.isEmpty else { return }
             let whole = s.pieces.reduce(0) { $0 + $1.duration }
-            let share = whole > 0 && s.doneSeconds > 0 ? s.doneSeconds / whole : Double(s.done.count) / Double(s.pieces.count)
+            let share = whole > 0 ? min(1, s.doneSeconds / whole) : Double(s.done.count) / Double(s.pieces.count)
+            s.progress.fraction = share
+            guard share > 0 else { return }
             s.progress.total = max(s.progress.received, Int64(Double(s.doneBytes) / share))
         }
     }

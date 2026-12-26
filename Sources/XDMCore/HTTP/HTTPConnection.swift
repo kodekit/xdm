@@ -138,6 +138,10 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return completionHandler(.cancel) }
+        #if !canImport(Darwin)
+        // Linux Foundation also reports a proxy's bare "200 Connection established". The real answer follows.
+        if http.statusCode == 200, http.allHeaderFields.isEmpty { return completionHandler(.allow) }
+        #endif
         let accept = handler.response(http)
         completionHandler(accept && dataTask === task ? .allow : .cancel)
     }
@@ -185,6 +189,7 @@ final class HTTPFetcher: @unchecked Sendable {
     deinit { connection.invalidate() }
 
     /// Returns the whole body, or hands it on piece by piece if `onData` is given and then returns none of it.
+    /// Less than `range` comes back if the resource is shorter than that.
     /// - Parameter timeout: how long the entire transfer may take. A silent connection times out regardless.
     func fetch(_ url: URL, range: Range<Int64>? = nil, limit: Int = 512 << 20, timeout: TimeInterval? = nil,
                onData: (@Sendable (Data) throws -> Void)? = nil) async throws -> Result {
@@ -208,7 +213,7 @@ final class HTTPFetcher: @unchecked Sendable {
                                 return false
                             }
                             // A server without range support answers 200 with the whole file.
-                            if response.statusCode == 200 { wanted = range }
+                            wanted = response.statusCode == 200 ? range : nil
                             return true
                         },
                         data: { data in
@@ -233,7 +238,7 @@ final class HTTPFetcher: @unchecked Sendable {
                             if let error { operation.end?(.failure(error)); return }
                             guard let head else { operation.end?(.failure(URLError(.badServerResponse))); return }
                             let expected = head.isIdentityEncoded ? head.expectedContentLength : -1
-                            if wanted != nil || position < expected { operation.end?(.failure(URLError(.networkConnectionLost))); return }
+                            if position < expected { operation.end?(.failure(URLError(.networkConnectionLost))); return }
                             operation.end?(.success((body, head)))
                         }))
                     if let timeout {

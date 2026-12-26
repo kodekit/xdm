@@ -20,6 +20,19 @@ public final class Locked<Value>: @unchecked Sendable {
     public var current: Value { with { $0 } }
 }
 
+/// Troubleshooting output, printed when `XDM_DEBUG` is set. Never contains cookies or query strings,
+/// because people paste logs into bug reports.
+enum Log {
+    static let isEnabled = ProcessInfo.processInfo.environment["XDM_DEBUG"] != nil
+
+    static func debug(_ message: @autoclosure () -> String) {
+        guard isEnabled else { return }
+        FileHandle.standardError.write(Data("[xdm] \(message())\n".utf8))
+    }
+
+    static func name(_ url: URL) -> String { "\(url.host ?? "")\(url.path)" }
+}
+
 /// Where XDM keeps its own files. `XDM_HOME` overrides the location so tests never touch a real profile.
 public enum Paths {
     public static var home: URL {

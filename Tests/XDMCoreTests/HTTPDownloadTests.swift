@@ -18,7 +18,6 @@ final class HTTPDownloadTests: XCTestCase {
         let actual = try Data(contentsOf: scratch[name])
         XCTAssertEqual(actual.count, expected.count, line: line)
         XCTAssertTrue(actual == expected, "content differs", line: line)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch[name + ".json"].path), "state file left behind", line: line)
     }
 
     private func error(_ body: () async throws -> Void) async -> Error? {
@@ -315,6 +314,23 @@ final class HTTPDownloadTests: XCTestCase {
         try assertFile(data)
         let refetched = server.seen("/f").dropFirst(before).compactMap(\.range).map(\.from)
         XCTAssertFalse(refetched.contains(0), "resume must not start from the beginning")
+    }
+
+    /// The app may quit after the last byte but before the parts are merged.
+    func testFinishedDownloadIsNotFetchedAgain() async throws {
+        let data = sampleData(700_000)
+        server.file("/ranged", data)
+        server.file("/plain", data, .init(ranges: false))
+        server.file("/chunked", data, .init(ranges: false, chunked: true))
+        server.file("/empty", Data())
+        for path in ["ranged", "plain", "chunked", "empty"] {
+            let first = try await download("/" + path, part: path).run()
+            let before = server.requests.count
+            let again = try await download("/" + path, part: path).run()
+            XCTAssertEqual(server.requests.count, before, path)
+            XCTAssertEqual(first, again, path)
+            try assertFile(path == "empty" ? Data() : data, path)
+        }
     }
 
     func testCancelBeforeStart() async throws {

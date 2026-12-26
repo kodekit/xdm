@@ -1,0 +1,150 @@
+import Foundation
+
+/// One entry in the download list.
+public struct Item: Codable, Equatable, Identifiable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case queued, looking, downloading, finishing, paused, completed, failed
+        public var isActive: Bool { [.looking, .downloading, .finishing].contains(self) }
+        public var isUnfinished: Bool { self != .completed }
+    }
+
+    public enum Source: Codable, Equatable, Sendable {
+        /// The address is the file.
+        case file
+        /// The address is a page or stream to choose a quality from.
+        case media(Want)
+    }
+
+    public let id: UUID
+    public var url: URL
+    public var source: Source
+    public var title: String
+    public var folder: URL
+    /// A name chosen by the user or the browser. The server's suggestion is used otherwise.
+    public var name: String?
+    public var page: URL?
+    public var playlistIndex: Int?
+    public var quality: Quality?
+    public var thumbnail: URL?
+    /// Options passed on to yt-dlp, which then does the whole download.
+    public var ytdlpOptions: String?
+
+    public var state = State.queued
+    public var error: String?
+    public var errorKind: XDMError.Kind?
+    /// Something worth knowing about a finished download.
+    public var note: String?
+    public var received: Int64 = 0
+    public var total: Int64?
+    public var isLive = false
+    /// The finished file.
+    public var file: URL?
+    public var added = Date()
+    public var finished: Date?
+
+    /// Request headers and cookies. Wiped as soon as the download is done.
+    var context: HTTPContext
+    var token: String?
+
+    public init(url: URL, source: Source = .file, title: String? = nil, folder: URL, context: HTTPContext = HTTPContext()) {
+        id = UUID()
+        self.url = url
+        self.source = source
+        self.title = title ?? Filename.suggested(disposition: nil, url: url, mimeType: nil)
+        self.folder = folder
+        self.context = context
+    }
+
+    public var category: Category {
+        if let file { return Category(filename: file.lastPathComponent) }
+        if case .media(let want) = source { return want.kind == .video ? .video : .music }
+        return Category(filename: name ?? title)
+    }
+
+    public var displayName: String { file?.lastPathComponent ?? name ?? title }
+}
+
+/// What a running download is doing right now. Not saved.
+public struct Activity: Equatable, Sendable {
+    /// A stretch of the whole, with bounds between 0 and 1.
+    public struct Segment: Equatable, Sendable {
+        public var start: Double, filled: Double, end: Double
+        public var isActive: Bool
+    }
+    public var received: Int64 = 0
+    public var total: Int64?
+    public var isEstimate = false
+    /// 0...1, or nil if the end is not known.
+    public var fraction: Double?
+    public var segments: [Segment] = []
+    public var connections = 0
+    /// Bytes per second.
+    public var speed: Double = 0
+    public var secondsLeft: Double?
+    /// Progress of joining or converting, 0...1.
+    public var finishing: Double?
+    /// Playing time recorded so far from a live stream.
+    public var recorded: Double?
+}
+
+public struct Settings: Codable, Equatable, Sendable {
+    public var folder = Paths.defaultDownloads
+    /// Sort finished files into Videos, Music and so on inside the download folder.
+    public var usesCategoryFolders = false
+    public var connections = 8
+    public var maximumActive = 4
+    /// Bytes per second for everything together; 0 is unlimited.
+    public var speedLimit: Int64 = 0
+    public var preference = Preference.compatible
+    public var usesBrowserSession = true
+    public var ytdlpChannel = YTDLPInstaller.Channel.stable
+    public var updatesYTDLP = true
+    /// Applied to every media download, which then goes through yt-dlp itself.
+    public var ytdlpOptions = ""
+    /// Take over ordinary downloads started in the browser.
+    public var takesOverDownloads = true
+    /// Smaller files stay with the browser.
+    public var minimumTakeover: Int64 = 1_000_000
+    public var showsNotifications = true
+
+    public init() {}
+
+    /// Missing keys keep their defaults, so settings from an older version still load.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) { if let v = try? c.decodeIfPresent(T.self, forKey: key) { value = v } }
+        read(.folder, &folder)
+        read(.usesCategoryFolders, &usesCategoryFolders)
+        read(.connections, &connections)
+        read(.maximumActive, &maximumActive)
+        read(.speedLimit, &speedLimit)
+        read(.preference, &preference)
+        read(.usesBrowserSession, &usesBrowserSession)
+        read(.ytdlpChannel, &ytdlpChannel)
+        read(.updatesYTDLP, &updatesYTDLP)
+        read(.ytdlpOptions, &ytdlpOptions)
+        read(.takesOverDownloads, &takesOverDownloads)
+        read(.minimumTakeover, &minimumTakeover)
+        read(.showsNotifications, &showsNotifications)
+        connections = max(1, min(32, connections))
+        maximumActive = max(1, min(20, maximumActive))
+        speedLimit = max(0, speedLimit)
+    }
+
+    public static func load() -> Settings {
+        (try? Data(contentsOf: Paths.settings)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+    }
+
+    public func save() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try Paths.writePrivate(encoder.encode(self), to: Paths.settings)
+    }
+
+    var probing: Prober.Options {
+        var o = Prober.Options()
+        (o.preference, o.usesSession, o.channel) = (preference, usesBrowserSession, ytdlpChannel)
+        return o
+    }
+}
