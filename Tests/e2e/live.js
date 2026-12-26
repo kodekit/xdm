@@ -2,8 +2,7 @@
 //
 //   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video]
 const fs = require('fs'), path = require('path'), os = require('os');
-const { spawn } = require('child_process');
-const { root, sleep, until, launch, ask, find, rows, click, openMenu } = require('./browser.js');
+const { root, sleep, until, launch, startApp, ask, find, rows, click, openMenu } = require('./browser.js');
 
 const [name, address, label, selector = 'video'] = process.argv.slice(2);
 const bin = path.resolve(process.env.XDM_BIN ?? path.join(root, '.build/debug'));
@@ -14,11 +13,7 @@ let step = 'start', browser, app, page;
 async function main() {
   for (const folder of [home, out]) fs.mkdirSync(folder, { recursive: true });
   const env = { ...process.env, XDM_HOME: home, XDM_FFMPEG: process.env.XDM_FFMPEG ?? path.join(root, 'vendor/ffmpeg/ffmpeg') };
-  if (!process.env.XDM_APP) {
-    fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ folder: `file://${out}/` }));
-    app = spawn(path.join(bin, 'xdm'), ['serve'], { env, stdio: 'inherit' });
-    await until('xdm serve', () => fs.existsSync(path.join(home, 'xdm.sock')));
-  }
+  app = await startApp({ bin, env, folder: out });
   browser = await launch({ profile: path.join(work, 'profile'), bin, env, args: process.env.HTTPS_PROXY ? [`--proxy-server=${process.env.HTTPS_PROXY}`] : [] });
   page = await browser.context.newPage();
   step = 'open the page';

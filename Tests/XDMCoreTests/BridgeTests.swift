@@ -125,7 +125,7 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(try ask(BridgeRequest(.add, url: web.url("/page"))).ok)
         let page = try await finished()
         XCTAssertEqual(page.state, .failed)
-        XCTAssertEqual(page.source, .link, "trying again starts from scratch")
+        XCTAssertEqual(page.source, .link(Want()), "trying again starts from scratch")
         let status = try XCTUnwrap(ask(BridgeRequest(.status)).status)
         XCTAssertEqual(status.active, 0)
         XCTAssertEqual(status.recent.map(\.state), [.failed])
@@ -205,5 +205,24 @@ final class BridgeTests: XCTestCase {
         XCTAssertNil(away.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(away.value(forHTTPHeaderField: "Cookie"))
         XCTAssertEqual(away.value(forHTTPHeaderField: "Referer"), "https://p.example/")
+    }
+
+    func testKeepsTheExtensionCurrent() throws {
+        let source = scratch["app/Extension"], target = scratch["copy"]
+        func write(_ text: String, _ name: String) throws {
+            try FileManager.default.createDirectory(at: source.appendingPathComponent(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: source.appendingPathComponent(name))
+        }
+        XCTAssertFalse(try Browsers.copyExtension(from: source, to: target), "nothing to copy")
+        try write("{1}", "manifest.json")
+        try write("a", "icons/16.png")
+        try write("old", "old.js")
+        XCTAssertTrue(try Browsers.copyExtension(from: source, to: target))
+        XCTAssertFalse(try Browsers.copyExtension(from: source, to: target), "already current")
+        try write("{2}", "manifest.json")
+        try FileManager.default.removeItem(at: source.appendingPathComponent("old.js"))
+        XCTAssertTrue(try Browsers.copyExtension(from: source, to: target))
+        XCTAssertEqual(FileManager.default.subpaths(atPath: target.path)?.sorted(), ["icons", "icons/16.png", "manifest.json"])
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("manifest.json"), encoding: .utf8), "{2}")
     }
 }

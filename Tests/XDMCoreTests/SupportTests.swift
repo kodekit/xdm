@@ -231,3 +231,50 @@ final class CryptoTests: XCTestCase {
         XCTAssertEqual(try Crypto.sha256(ofFile: scratch["m"]), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
     }
 }
+
+final class TextTests: XCTestCase {
+    func testLinksInText() {
+        func links(_ text: String) -> [String] { Links.find(in: text).map(\.absoluteString) }
+        XCTAssertEqual(links("Look (https://a.example/x_(1).zip), then http://b.example/?q=1&r=2."), ["https://a.example/x_(1).zip", "http://b.example/?q=1&r=2"])
+        XCTAssertEqual(links("www.youtube.com/watch?v=abc\nhttps://youtu.be/abc\thttps://youtu.be/abc"), ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc"])
+        XCTAssertEqual(links("<a href=\"https://a.example/b\">"), ["https://a.example/b"])
+        XCTAssertEqual(links("https://a.example/ünï cöde"), ["https://a.example/%C3%BCn%C3%AF"])
+        XCTAssertEqual(links("https://a.example/100%25"), ["https://a.example/100%25"])
+        XCTAssertEqual(links("nothing here: a.example, ftp://x.example, mail@www.example.com https://"), [])
+    }
+
+    func testSummaries() {
+        var item = Item(url: URL(string: "https://www.a.example/file.zip")!, folder: URL(fileURLWithPath: "/tmp"))
+        XCTAssertEqual(item.summary(), "Waiting")
+        item.state = .downloading
+        XCTAssertEqual(item.summary(), "Starting…")
+        var a = Activity()
+        (a.received, a.total, a.fraction, a.speed, a.secondsLeft, a.connections) = (12_300_000, 45_000_000, 0.2733, 5_200_000, 6.3, 8)
+        XCTAssertEqual(item.summary(a), "12.3 MB of 45.0 MB · 27 % · 5.20 MB/s · 6s left · 8 connections")
+        (a.speed, a.isEstimate) = (0, true)
+        XCTAssertEqual(item.summary(a), "12.3 MB of about 45.0 MB · 27 % · Waiting for the server · 8 connections")
+        item.state = .finishing
+        a.finishing = 0.5
+        XCTAssertEqual(item.summary(a), "Putting the video together · 50 %")
+        (item.state, item.received, item.total) = (.paused, 12_300_000, 45_000_000)
+        XCTAssertEqual(item.summary(), "Paused · 12.3 MB of 45.0 MB")
+        (item.state, item.note) = (.completed, "Two parts were missing.")
+        XCTAssertEqual(item.summary(), "45.0 MB · a.example · Two parts were missing.")
+        (item.state, item.error) = (.failed, "The disk is full.")
+        XCTAssertEqual(item.summary(), "The disk is full.")
+        var live = Activity()
+        (live.received, live.speed, live.recorded) = (12_000_000, 1_200_000, 201)
+        (item.state, item.isLive) = (.downloading, true)
+        XCTAssertEqual(item.summary(live), "Recording · 3:21 · 12.0 MB · 1.20 MB/s")
+    }
+
+    /// A tool must die of a broken pipe and of being told to stop, even though XDM itself ignores both.
+    func testToolsDoNotInheritIgnoredSignals() async throws {
+        let before = signal(SIGPIPE, SIG_IGN)
+        defer { signal(SIGPIPE, before) }
+        let result = try await Subprocess.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "yes | head -n 1; kill -TERM $$; echo survived"])
+        XCTAssertEqual(result.text, "y\n")
+        XCTAssertEqual(result.errors, "")
+        XCTAssertEqual(result.status, 128 + SIGTERM)
+    }
+}

@@ -36,6 +36,16 @@ async function launch({ profile, bin, env, args = [] }) {
   return { context, background, close: async () => { await connection.close(); browser.kill(); } };
 }
 
+/** The app, or `xdm serve`, which is the app without its windows. `folder` is where its downloads go. */
+async function startApp({ bin, env, folder }) {
+  const home = env.XDM_HOME, start = Date.now();
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ folder: `file://${folder}/`, updatesYTDLP: false }));
+  const app = process.env.XDM_APP ? spawn(process.env.XDM_APP, ['--background'], { env, stdio: 'inherit' }) : spawn(path.join(bin, 'xdm'), ['serve'], { env, stdio: 'inherit' });
+  await until('the app', () => ask(home, { type: 'hello' }).then(r => r.ok, () => false), 30_000);
+  if (process.env.XDM_APP) console.log(`(the app was ready after ${Date.now() - start} ms)`);
+  return app;
+}
+
 /** Asks the app something, without the browser. */
 const ask = (home, request) => new Promise((resolve, reject) => {
   const socket = require('net').connect(path.join(home, 'xdm.sock')), body = Buffer.from(JSON.stringify(request)), head = Buffer.alloc(4);
@@ -89,4 +99,4 @@ async function openMenu(page, selector = 'video') {
   assert.ok(pill.left >= box.x && pill.right <= box.x + box.width + 1 && pill.top >= box.y - 1 && pill.top < box.y + 60, 'the button sits in the corner of the video');
   await click(page, pill);
 }
-module.exports = { root, ID, sleep, until, launch, ask, inspect, middle, find, rows, click, openMenu };
+module.exports = { root, ID, sleep, until, launch, startApp, ask, inspect, middle, find, rows, click, openMenu };

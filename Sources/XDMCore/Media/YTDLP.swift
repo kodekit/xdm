@@ -28,11 +28,14 @@ struct YTDLP {
     // MARK: Looking up
 
     /// The JSON yt-dlp prints for `url`.
-    func describe(_ url: URL, playlistIndex: Int? = nil, wholePlaylist: Bool = false) async throws -> [String: Any] {
+    func describe(_ url: URL, playlistIndex: Int? = nil, wholePlaylist: Bool = false, extra: [String] = []) async throws -> [String: Any] {
         var arguments = ["--dump-single-json", "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist"]
         if let playlistIndex { arguments += ["--playlist-items", "\(playlistIndex)"] }
-        let result = try await run(arguments, url)
-        guard let json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any] else { throw Self.error(from: result.errors) }
+        let result = try await run(arguments + extra + (extra.isEmpty ? [] : ["--simulate"]), url)
+        if let json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any] { return json }
+        // Extra options can make it print more than the one line that was asked for.
+        guard let line = result.output.split(separator: UInt8(ascii: "\n")).last(where: { $0.first == UInt8(ascii: "{") }),
+              let json = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { throw Self.error(from: result.errors) }
         return json
     }
 

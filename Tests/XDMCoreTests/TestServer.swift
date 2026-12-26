@@ -222,7 +222,8 @@ func sampleData(_ count: Int, seed: UInt64 = 42) -> Data {
 final class Scratch {
     let url: URL
     init() {
-        url = FileManager.default.temporaryDirectory.appendingPathComponent("xdm-test-\(UUID().uuidString)", isDirectory: true)
+        // Short, because the path of a socket may only have 104 characters on macOS.
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("xdm-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
     deinit { try? FileManager.default.removeItem(at: url) }

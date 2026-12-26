@@ -58,6 +58,13 @@ public actor DownloadManager {
     /// Called when a download completes or fails.
     public nonisolated func whenFinished(_ body: @escaping @Sendable (Item) -> Void) { onFinish.with { $0 = body } }
 
+    /// What a link offers, for choosing before anything is added to the list.
+    public func look(_ link: URL, ytdlpOptions: String = "") async throws -> Found {
+        var options = settings.probing
+        options.arguments += YTDLP.split(ytdlpOptions)
+        return try await prober.look(Lookup(url: link), options: options)
+    }
+
     // MARK: Commands
 
     @discardableResult

@@ -109,7 +109,7 @@ extension DownloadManager {
     }
 
     private nonisolated func item(for request: BridgeRequest) async throws -> Item {
-        var lookup = try request.lookup(), source = Item.Source.link
+        var lookup = try request.lookup(), source = Item.Source.link(Want())
         let folder = await settings.folder
         if let size = request.size {
             guard let match = await sameFile(lookup, alternative: request.alternative, size: size) else {

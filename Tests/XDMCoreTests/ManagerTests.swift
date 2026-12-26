@@ -254,6 +254,32 @@ final class ManagerTests: XCTestCase {
         XCTAssertTrue(fake.calls[1].contains("--write-subs --sub-langs en, de"), fake.calls[1])
     }
 
+    func testOptionsApplyToTheLookupToo() async throws {
+        server.file("/v.mp4", try Data(contentsOf: fixture("media/clip.mp4")))
+        fake.answer("""
+        case "$*" in
+        *dump-single-json*) case "$*" in *"--video-password open sesame"*) echo 'Some other output'; cat "$D/json";; *) echo 'ERROR: [x] 1: This video is protected by a password' >&2; exit 1;; esac;;
+        esac
+        """)
+        try JSONSerialization.data(withJSONObject: ["title": "Locked", "formats": [["format_id": "1", "url": server.url("/v.mp4").absoluteString, "ext": "mp4", "protocol": "https"]]])
+            .write(to: fake.folder.appendingPathComponent("json"))
+        do { _ = try await manager.look(server.url("/watch")); XCTFail("needs the password") } catch {}
+        server.route("/watch") { $1.send(200, "text/html", "<html>") }
+        guard case .media(let info) = try await manager.look(server.url("/watch"), ytdlpOptions: "--video-password 'open sesame'") else { return XCTFail("a video") }
+        XCTAssertEqual(info.title, "Locked")
+        XCTAssertTrue(fake.calls.last!.contains("--video-password open sesame --simulate -- "), "nothing may be downloaded while looking")
+    }
+
+    func testChoiceForLinksNobodyLookedAt() async throws {
+        server.file("/v.mp4", try Data(contentsOf: fixture("media/clip.mp4")))
+        server.route("/watch") { $1.send(200, "text/html", "<html>") }
+        fake.answer(json: ["title": "Song", "duration": 6, "formats": [["format_id": "1", "url": server.url("/v.mp4").absoluteString, "ext": "mp4", "protocol": "https", "height": 90, "vcodec": "avc1", "acodec": "mp4a.40.2"]]])
+        await manager.add(Item(url: server.url("/watch"), source: .link(Want(.mp3)), folder: downloads))
+        let done = try await result()
+        XCTAssertEqual(done.file?.lastPathComponent, "Song.mp3", done.error ?? "")
+        XCTAssertEqual(done.source, .media(Want(.mp3)))
+    }
+
     func testPlaylistBecomesOneDownloadEach() async throws {
         fake.answer(#"""
         case "$*" in

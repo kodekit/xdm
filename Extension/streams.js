@@ -74,7 +74,7 @@ function watch() {
   }, filter, ['requestHeaders', 'extraHeaders']);
 
   chrome.webRequest.onResponseStarted.addListener(details => {
-    const sent = requests.get(details.requestId) ?? [];
+    const sent = requests.get(details.requestId); // not there if this script had not started yet when the request went out
     requests.delete(details.requestId);
     if (details.tabId < 0) return;
     const header = name => details.responseHeaders?.find(h => h.name.toLowerCase() === name)?.value ?? '';
@@ -88,7 +88,7 @@ function watch() {
     const kind = classify(details.url, details.type, mime, bytes);
     // Known sites load their videos in small stretches of plain files, which would only be in the way.
     if (!kind || kind !== 'hls' && XDMSites.isKnown(details.initiator ?? details.url)) return;
-    const headers = Object.fromEntries(sent.filter(h => h.value && !/^(range|sec-|accept-encoding|if-|priority|upgrade)/i.test(h.name)).map(h => [h.name, h.value]));
+    const headers = sent && Object.fromEntries(sent.filter(h => h.value && !/^(range|sec-|accept-encoding|if-|priority|upgrade)/i.test(h.name)).map(h => [h.name, h.value]));
     change(details.tabId, list => {
       const known = list.find(e => e.url === details.url);
       if (known?.headers) return false;

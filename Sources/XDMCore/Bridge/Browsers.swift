@@ -45,6 +45,29 @@ public enum Browsers {
         }
     }
 
+    /// Puts the extension where the browser can load it from and keeps that copy current.
+    /// Returns false if there was nothing to do.
+    @discardableResult
+    public static func copyExtension(from source: URL, to target: URL) throws -> Bool {
+        let files = FileManager.default
+        func contents(_ folder: URL) -> [String: Data] {
+            (files.subpaths(atPath: folder.path) ?? []).reduce(into: [:]) { found, path in
+                let file = folder.appendingPathComponent(path)
+                var isFolder: ObjCBool = false
+                if files.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue { found[path] = try? Data(contentsOf: file) }
+            }
+        }
+        let new = contents(source), old = contents(target)
+        guard new["manifest.json"] != nil, new != old else { return false }
+        for (path, data) in new where old[path] != data {
+            let file = target.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+        }
+        for path in old.keys where new[path] == nil { try? files.removeItem(at: target.appendingPathComponent(path)) }
+        return true
+    }
+
     public static func unregister(in base: URL? = nil) {
         for browser in folders {
             try? FileManager.default.removeItem(at: (base ?? Self.base).appendingPathComponent("\(browser.path)/NativeMessagingHosts/\(hostName).json"))

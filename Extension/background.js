@@ -60,7 +60,9 @@ async function candidatesFor(query, tab, frame, document) {
   const chosen = query.all ? [...new Set([...direct, ...lists, ...streams])].slice(0, 12)
     : direct.length ? direct : lists.length ? lists : streams.slice(0, 3);
   if (!chosen.length) return query.all && !query.hasVideo ? [] : [await ofPage(frame)];
-  return chosen.map(s => ({ kind: s.kind, document: s.document, bytes: s.bytes, request: { ...common, url: s.url, isStream: s.kind === 'hls', headers: s.headers ?? headersFor(frame) } }));
+  // What the page sent is best. It is not always known, for example if the page itself found the playlist somewhere.
+  const sent = async s => s.headers ? { headers: s.headers } : { headers: headersFor(frame), cookies: await cookiesFor(s.url) };
+  return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 
 async function inspect(candidate, tab) {
@@ -147,6 +149,7 @@ async function pick({ pick: choice }, menu) {
 // The context menu
 
 chrome.runtime.onInstalled.addListener(() => {
+  ask('hello').catch(() => {}); // the app's settings then show that the connection works
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'link', title: 'Download link with XDM', contexts: ['link'] });
     chrome.contextMenus.create({ id: 'media', title: 'Download with XDM', contexts: ['video', 'audio', 'image'] });

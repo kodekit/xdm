@@ -14,7 +14,7 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         /// The address is a page or stream to choose a quality from.
         case media(Want)
         /// Not known yet. Becomes one of the others once the download starts.
-        case link
+        case link(Want)
     }
 
     public let id: UUID
@@ -59,6 +59,14 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         self.title = title ?? (source == .file ? Filename.suggested(disposition: nil, url: url, mimeType: nil) : Self.placeholder(for: url))
         self.folder = folder
         self.context = context
+    }
+
+    /// One of the qualities that `media`, found at `link`, offers.
+    public init(_ media: MediaInfo, at link: URL, _ want: Want, folder: URL) {
+        self.init(url: link, source: .media(want), title: media.title, folder: folder)
+        token = media.token
+        thumbnail = media.thumbnail
+        isLive = media.isLive
     }
 
     /// Stands in for the title of a page until it is known.
@@ -147,7 +155,7 @@ public struct Settings: Codable, Equatable, Sendable {
 
     var probing: Prober.Options {
         var o = Prober.Options()
-        (o.preference, o.usesSession, o.channel) = (preference, usesBrowserSession, ytdlpChannel)
+        (o.preference, o.usesSession, o.channel, o.arguments) = (preference, usesBrowserSession, ytdlpChannel, YTDLP.split(ytdlpOptions))
         return o
     }
 }

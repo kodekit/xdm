@@ -15,14 +15,14 @@ LAME_SHA=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
 OUT="$PWD/vendor/ffmpeg"
 WORK="${XDM_BUILD_DIR:-$PWD/vendor/build}"
 PREFIX="$WORK/prefix"
-STAMP="$FFMPEG-$LAME-$(cksum < "$0" | cut -d' ' -f1)-$(uname -sm)"
+STAMP="$FFMPEG-$LAME-$(cksum < "$0" | cut -d' ' -f1)-$(uname -s)-${ARCH:-$(uname -m)}"
 if [ -x "$OUT/ffmpeg" ] && [ "$(cat "$OUT/stamp" 2>/dev/null)" = "$STAMP" ]; then echo "FFmpeg $FFMPEG is already built."; exit 0; fi
 
 mkdir -p "$WORK" "$PREFIX" "$OUT"
 JOBS=$(getconf _NPROCESSORS_ONLN)
 if [ "$(uname)" = Darwin ]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
-  TARGET="-arch x86_64"
+  TARGET="-arch ${ARCH:-x86_64}"
   sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
 else
   TARGET=""

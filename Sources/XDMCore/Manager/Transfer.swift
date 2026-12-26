@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import CoreServices
+#endif
 
 /// Carries out one download from start to finish: looks the link up, fetches the parts side by side,
 /// puts them together and moves the result into place.
@@ -46,10 +49,10 @@ final class Transfer: @unchecked Sendable {
         switch item.source {
         case .file: outcome = try await file(in: work)
         case .media(let want): outcome = try await media(want, in: work)
-        case .link:
+        case .link(let want):
             await report(.looking)
             let source: Item.Source
-            if case .file = try await prober.look(lookup, options: settings.probing) { source = .file } else { source = .media(Want()) }
+            if case .file = try await prober.look(lookup, options: probing) { source = .file } else { source = .media(want) }
             await report(.recognised(source))
             if case .media(let want) = source { outcome = try await media(want, in: work) } else { outcome = try await file(in: work) }
         }
@@ -118,7 +121,13 @@ final class Transfer: @unchecked Sendable {
     private func lookUp(_ want: Want, fresh: Bool) async throws -> Details {
         if !fresh, let token = item.token, let known = await prober.details(token), known.created > Date().addingTimeInterval(-4 * 3600) { return known }
         await report(.looking)
-        return try await prober.media(lookup, options: settings.probing, fresh: fresh)
+        return try await prober.media(lookup, options: probing, fresh: fresh)
+    }
+
+    private var probing: Prober.Options {
+        var options = settings.probing
+        options.arguments += YTDLP.split(item.ytdlpOptions ?? "")
+        return options
     }
 
     private func choose(_ want: Want, _ details: Details) throws -> Quality {

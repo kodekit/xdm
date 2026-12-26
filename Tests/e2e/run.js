@@ -5,12 +5,12 @@
 //
 // XDM_BIN        folder with the built `xdm` and `xdm-host` (default .build/debug)
 // XDM_BROWSER    path of a Chromium or Chrome for Testing (default: Playwright's own)
-// XDM_APP=1      an app is already running with this XDM_HOME; do not start `xdm serve`
+// XDM_APP        program inside a built XDM.app, to test with that instead of `xdm serve`
 // SHOTS          folder for screenshots
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
-const { spawn, execFileSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const assert = require('assert/strict');
-const { root, ID, sleep, until, launch, ask: askApp, inspect, middle, find, rows, click, openMenu } = require('./browser.js');
+const { root, ID, sleep, until, launch, startApp, ask: askApp, inspect, middle, find, rows, click, openMenu } = require('./browser.js');
 
 const media = path.join(root, 'Tests/XDMCoreTests/Fixtures/media');
 const bin = path.resolve(process.env.XDM_BIN ?? path.join(root, '.build/debug'));
@@ -124,8 +124,8 @@ const tests = {
     assert.match(log, /Audio: aac/);
     await until('the menu closes', async () => !(await inspect(p)).some(e => e.class === 'panel'));
     const request = seen.findLast(r => r.path.endsWith('/picture/1.m4s'));
-    assert.match(request.headers.referer, /\/hls$/, 'requests look like the page made them');
-    assert.match(request.headers.cookie ?? '', /from-browser/);
+    assert.equal(request.headers.referer, p.url()); // requests look like the page made them
+    assert.equal(request.headers.cookie, 'session=from-browser');
   },
   async 'playlist that is hidden and works once'(open) {
     const p = await open('/hidden');
@@ -133,6 +133,8 @@ const tests = {
     await click(p, await find(p, 'row', '360p'));
     await find(p, 'row', 'Added to XDM');
     await arrived('Hidden.mp4');
+    const request = seen.findLast(r => r.path.endsWith('/picture/1.m4s'));
+    assert.deepEqual([request.headers.referer, request.headers.cookie], [p.url(), 'session=from-browser'], 'also without having seen what the page sent');
   },
   async 'playlist put together by the page'(open) {
     const p = await open('/built');
@@ -324,12 +326,7 @@ let context, background;
   for (const folder of [home, downloads]) fs.mkdirSync(folder, { recursive: true });
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), XDM_FFMPEG: ffmpeg };
-  let app;
-  if (!process.env.XDM_APP) {
-    fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ folder: `file://${downloads}/` }));
-    app = spawn(path.join(bin, 'xdm'), ['serve'], { env, stdio: 'inherit' });
-    await until('xdm serve', () => fs.existsSync(path.join(home, 'xdm.sock')));
-  }
+  const app = await startApp({ bin, env, folder: downloads });
   const browser = await launch({ profile, bin, env });
   ({ context, background } = browser);
   background.on('console', m => console.log(`      background: ${m.text()}`));
@@ -362,7 +359,7 @@ let context, background;
     for (const p of context.pages().slice(1)) await p.close();
   }
   await browser.close();
-  app?.kill();
+  app.kill();
   await sleep(500);
   server.close();
   fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });

@@ -47,7 +47,7 @@ func startApp() {
     var buffer = [CChar](repeating: 0, count: 4096), size = UInt32(buffer.count)
     guard _NSGetExecutablePath(&buffer, &size) == 0, let resolved = realpath(buffer, nil) else { return }
     defer { free(resolved) }
-    // XDM.app/Contents/MacOS/xdm-host
+    // XDM.app/Contents/Helpers/xdm-host
     let parts = String(cString: resolved).split(separator: "/").dropLast(3)
     guard let bundle = parts.last, bundle.hasSuffix(".app") else { return }
     let arguments = ["/usr/bin/open", "-g", "/" + parts.joined(separator: "/"), "--args", "--background"].map { strdup($0) } + [nil]
@@ -75,13 +75,16 @@ signal(SIGPIPE, SIG_IGN)
 let path = socketPath()
 var app = connectToApp(path)
 if app == nil {
-    startApp()
+    // Several browsers may ask at the same moment, for example after logging in. Only one of them starts the app.
+    let lock = open(path.dropLast("xdm.sock".count) + "launch.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) == 0 { startApp() }
     for _ in 0..<200 where app == nil {
         // Stop waiting if the browser has lost interest.
         var input = pollfd(fd: 0, events: 0, revents: 0)
         if poll(&input, 1, 100) > 0, input.revents & Int16(POLLHUP) != 0 { exit(0) }
         app = connectToApp(path)
     }
+    if lock >= 0 { close(lock) }
 }
 guard let app else {
     let message = Array(#"{"ok":false,"error":{"kind":"unavailable","message":"XDM is not running and could not be started."}}"#.utf8)

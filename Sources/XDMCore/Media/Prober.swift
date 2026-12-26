@@ -51,6 +51,8 @@ public actor Prober {
         /// Pass the browser's cookies on when a site asks for a sign-in.
         public var usesSession = true
         public var channel = YTDLPInstaller.Channel.stable
+        /// The user's own yt-dlp options. Some decide whether a page can be read at all.
+        public var arguments: [String] = []
         public init() {}
     }
 
@@ -59,8 +61,9 @@ public actor Prober {
         let url: URL, index: Int?, whole: Bool, preference: Preference
         /// Streams have no title of their own; it comes from the page.
         let title: String?
+        let arguments: [String]
         init(_ l: Lookup, _ o: Options) {
-            (url, index, whole, preference, title) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference, l.leadsToStream ? l.title : nil)
+            (url, index, whole, preference, title, arguments) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference, l.leadsToStream ? l.title : nil, o.arguments)
         }
     }
 
@@ -207,7 +210,7 @@ public actor Prober {
         while true {
             tool.cookies = usesSession ? lookup.context.jar : nil
             do {
-                let json = try await tool.describe(lookup.url, playlistIndex: lookup.playlistIndex, wholePlaylist: lookup.wholePlaylist)
+                let json = try await tool.describe(lookup.url, playlistIndex: lookup.playlistIndex, wholePlaylist: lookup.wholePlaylist, extra: options.arguments)
                 if usesSession { privateSites.insert(site) }
                 return try await read(json, lookup, options, usesSession)
             } catch let error as XDMError where error.kind == .needsLogin && hasSession && !usesSession {
