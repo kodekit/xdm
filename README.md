@@ -16,7 +16,8 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 
 ## Install
 
-1. Download `XDM.dmg`, open it and drag XDM into *Applications*.
+1. Get `XDM.dmg` from the results of the workflow *macOS Tahoe (Intel)* under *Actions*, or [build it](#build-it-yourself).
+   Open it and drag XDM into *Applications*.
 2. Open XDM. It is not signed with a paid Apple certificate, so macOS refuses the first time. Go to
    *System Settings → Privacy & Security*, scroll down and click **Open Anyway**. The button is there for about an hour
    after the attempt.
@@ -34,8 +35,13 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 In XDM choose *Help → Set Up Browser…* and follow the three steps:
 
 1. Open `chrome://extensions` and turn on **Developer mode**, top right.
-2. Drag the folder *Chrome Extension* onto that page. Or click *Copy Path* in XDM and **Load unpacked** on the page, press
-   ⇧⌘G, paste, and press Return twice.
+2. Drag the folder *Chrome Extension* onto that page. Or click **Load unpacked** there, press ⇧⌘G, paste this and press
+   Return twice:
+
+   ```
+   ~/Library/Application Support/XDM/Chrome Extension
+   ```
+
 3. Reload pages that were already open.
 
 After an update of XDM, click the round arrow on XDM's card in `chrome://extensions` once.
@@ -105,7 +111,7 @@ scripts/test-browser.sh
 ```
 
 The workflow *macOS Tahoe (Intel)* builds and tests everything on GitHub's Intel Macs. It only runs when you start it under
-*Actions*, because GitHub charges for minutes on a Mac.
+*Actions*, because GitHub charges for minutes on a Mac. The button for that appears once the workflow is on the default branch.
 
 ## Licences
 

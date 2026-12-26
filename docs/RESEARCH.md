@@ -64,8 +64,10 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   most 1 MB per message from it. `xdm-host` passes messages on to the running app, or starts it.
 - The background script of an extension is stopped after 30 seconds without work, so nothing important is only in memory.
 - Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
-  *Load unpacked*. The page for it, `chrome://extensions`, can be opened from outside on macOS. The tests use
-  `Extensions.loadUnpacked` of the debugging interface.
+  *Load unpacked*, or dropping the folder onto the same page. *Measured* with a real mouse in Chrome 159 on Linux: with
+  Developer mode on, the folder is installed; with it off, Chrome merely shows what is in it. The page,
+  `chrome://extensions`, can be opened from outside on macOS. The tests use `Extensions.loadUnpacked` of the debugging
+  interface.
 - Chrome shows PNG icons only; an SVG named in the manifest is ignored. Everything else is drawn from `Extension/icon.svg`.
 - Pages must not notice the button or break because of it. It lives in a closed shadow tree and is styled without
   inline style rules, so strict security policies do not matter.

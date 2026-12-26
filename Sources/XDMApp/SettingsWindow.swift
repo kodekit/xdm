@@ -218,9 +218,8 @@ final class BrowserPane: Pane {
         row("", text("XDM puts a download button on videos in Chrome, Edge, Brave and the other browsers of that family. Setting it up takes a minute:"))
         row("1.", text("Open the page chrome://extensions and turn on Developer mode at the top right."))
         row("", open)
-        row("2.", text("Drag the folder “\(BrowserSetup.folder.lastPathComponent)” onto that page. Or click Load unpacked there, press ⇧⌘G, paste the folder's path and press Return twice."))
-        row("", NSStackView(views: [NSButton(title: "Show Folder in Finder", target: nil, action: nil).whenUsed { BrowserSetup.showFolder() },
-                                    NSButton(title: "Copy Path", target: nil, action: nil).whenUsed { BrowserSetup.copyPath() }]))
+        row("2.", text("Drag the folder “\(BrowserSetup.folder.lastPathComponent)” onto that page. Or click Load unpacked there and choose it."))
+        row("", NSButton(title: "Show Folder in Finder", target: nil, action: nil).whenUsed { BrowserSetup.showFolder() })
         row("3.", text("Reload pages that were already open. The button appears when the pointer is over a video."))
         row("Status:", state)
     }
@@ -256,12 +255,5 @@ enum BrowserSetup {
     static func showFolder() {
         prepare()
         NSWorkspace.shared.activateFileViewerSelecting([folder])
-    }
-
-    /// The folder is inside ~/Library, which the window for choosing a folder does not show.
-    static func copyPath() {
-        prepare()
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(folder.path, forType: .string)
     }
 }

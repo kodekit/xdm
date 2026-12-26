@@ -1,12 +1,9 @@
 name: macOS Tahoe (Intel)
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/**']
 concurrency: { group: macos, cancel-in-progress: true }
 jobs:
   app:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
     runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
@@ -39,28 +36,6 @@ jobs:
           scripts/vm-icons.sh
           npm install --silent --prefix /tmp/playwright playwright-core
           scripts/test-browser.sh
-      # LAB begin
-      - name: "Lab: Google Chrome as people have it"
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 5
-        run: mkdir -p out; scripts/lab/chrome.sh "Google Chrome" chrome
-      - name: "Lab: what arrives when a server hangs up"
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 2
-        run: mkdir -p out; swiftc -O scripts/lab/cut.swift -o out/cut && out/cut
-      - name: "Lab: dragging the folder into the browser"
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 3
-        run: scripts/lab/drag.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: lab
-          retention-days: 3
-          path: |
-            out
-            !out/home/tools
-      # LAB end
       - uses: actions/upload-artifact@v7
         if: always()
         with:
