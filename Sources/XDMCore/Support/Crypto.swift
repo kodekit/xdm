@@ -7,38 +7,6 @@ import CryptoKit
 #endif
 
 public enum Crypto {
-    // MARK: AES-128-CBC (HLS segment encryption)
-
-    /// Decrypts AES-128-CBC with PKCS#7 padding, as used by `#EXT-X-KEY:METHOD=AES-128`.
-    public static func decryptAES128CBC(_ data: Data, key: Data, iv: Data) throws -> Data {
-        guard key.count == 16, iv.count == 16 else { throw XDMError(.invalid, "The stream's encryption key is malformed.") }
-        guard !data.isEmpty else { return Data() }
-        guard data.count % 16 == 0 else { throw XDMError(.invalid, "An encrypted segment arrived incomplete.") }
-        var plain = try rawDecrypt([UInt8](data), key: [UInt8](key), iv: [UInt8](iv))
-        // Some packagers omit the padding, so strip it only when it is well formed.
-        if let pad = plain.last, pad >= 1, pad <= 16, plain.suffix(Int(pad)).allSatisfy({ $0 == pad }) {
-            plain.removeLast(Int(pad))
-        }
-        return Data(plain)
-    }
-
-    #if canImport(CommonCrypto)
-    private static func rawDecrypt(_ data: [UInt8], key: [UInt8], iv: [UInt8]) throws -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: data.count)
-        var moved = 0
-        let status = CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), 0,
-                             key, key.count, iv, data, data.count, &out, out.count, &moved)
-        guard status == kCCSuccess, moved == data.count else {
-            throw XDMError(.invalid, "A segment could not be decrypted.")
-        }
-        return out
-    }
-    #else
-    private static func rawDecrypt(_ data: [UInt8], key: [UInt8], iv: [UInt8]) throws -> [UInt8] {
-        PortableAES(key: key).decryptCBC(data, iv: iv)
-    }
-    #endif
-
     // MARK: SHA-256 (tool downloads)
 
     public static func sha256(ofFile url: URL) throws -> String {
@@ -53,6 +21,69 @@ public enum Crypto {
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update([UInt8](chunk)) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
         #endif
+    }
+}
+
+/// Decrypts AES-128-CBC with PKCS#7 padding piece by piece, as used by `#EXT-X-KEY:METHOD=AES-128`.
+final class CBCDecryptor {
+    #if canImport(CommonCrypto)
+    private var cryptor: CCCryptorRef?
+    #else
+    private let aes: PortableAES
+    private var iv: [UInt8]
+    private var partial: [UInt8] = []
+    #endif
+    private var received = 0
+    /// The last block, which may be padding, is kept back until the end is known.
+    private var tail = Data()
+
+    init(key: Data, iv: Data) throws {
+        guard key.count == 16, iv.count == 16 else { throw XDMError(.invalid, "The stream's encryption key is malformed.") }
+        #if canImport(CommonCrypto)
+        let status = CCCryptorCreate(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), 0, [UInt8](key), key.count, [UInt8](iv), &cryptor)
+        guard status == kCCSuccess else { throw XDMError(.invalid, "The stream could not be decrypted.") }
+        #else
+        aes = PortableAES(key: [UInt8](key))
+        self.iv = [UInt8](iv)
+        #endif
+    }
+
+    #if canImport(CommonCrypto)
+    deinit { CCCryptorRelease(cryptor) }
+    #endif
+
+    func update(_ data: Data) throws -> Data {
+        received += data.count
+        var plain = tail
+        #if canImport(CommonCrypto)
+        var out = Data(count: data.count + 16), moved = 0
+        let room = out.count, input = [UInt8](data)
+        let status = out.withUnsafeMutableBytes { CCCryptorUpdate(cryptor, input, input.count, $0.baseAddress, room, &moved) }
+        guard status == kCCSuccess else { throw XDMError(.invalid, "The stream could not be decrypted.") }
+        plain.append(out.prefix(moved))
+        #else
+        partial += [UInt8](data)
+        let whole = partial.count / 16 * 16
+        if whole > 0 {
+            let blocks = Array(partial[..<whole])
+            plain.append(contentsOf: aes.decryptCBC(blocks, iv: iv))
+            iv = Array(blocks.suffix(16))
+            partial.removeFirst(whole)
+        }
+        #endif
+        let ready = max(0, plain.count - 16)
+        tail = Data(plain.suffix(from: plain.startIndex + ready))
+        return Data(plain.prefix(ready))
+    }
+
+    func finish() throws -> Data {
+        guard received % 16 == 0 else { throw XDMError(.invalid, "An encrypted segment arrived incomplete.") }
+        defer { tail = Data() }
+        // Some packagers omit the padding, so strip it only when it is well formed.
+        if let pad = tail.last, pad >= 1, pad <= 16, Int(pad) <= tail.count, tail.suffix(Int(pad)).allSatisfy({ $0 == pad }) {
+            return Data(tail.dropLast(Int(pad)))
+        }
+        return tail
     }
 }
 

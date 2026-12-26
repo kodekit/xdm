@@ -184,60 +184,69 @@ final class HTTPFetcher: @unchecked Sendable {
 
     deinit { connection.invalidate() }
 
-    /// `onBytes` reports bytes as they arrive so progress stays smooth; a negative value takes back a failed attempt.
-    func fetch(_ url: URL, range: Range<Int64>? = nil, limit: Int = 512 << 20,
-               onBytes: (@Sendable (Int) -> Void)? = nil) async throws -> Result {
+    /// Returns the whole body, or hands it on piece by piece if `onData` is given and then returns none of it.
+    /// - Parameter timeout: how long the entire transfer may take. A silent connection times out regardless.
+    func fetch(_ url: URL, range: Range<Int64>? = nil, limit: Int = 512 << 20, timeout: TimeInterval? = nil,
+               onData: (@Sendable (Data) throws -> Void)? = nil) async throws -> Result {
         let operation = Operation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async { [self] in
-                    var body = Data(), head: HTTPURLResponse?
+                    if operation.isCancelled { return continuation.resume(throwing: CancellationError()) }
+                    let connection = connection
+                    var body = Data(), head: HTTPURLResponse?, position: Int64 = 0, wanted: Range<Int64>?
                     operation.end = { result in
                         operation.end = nil
-                        if case .failure = result, !body.isEmpty { onBytes?(-body.count) }
+                        connection.cancel()
                         continuation.resume(with: result)
                     }
-                    if operation.isCancelled { operation.end?(.failure(CancellationError())); return }
                     connection.start(context.request(for: url, range: range), handler: .init(
-                        response: { head = $0; return true },
-                        data: { [connection] chunk in
-                            body.append(chunk)
-                            onBytes?(chunk.count)
-                            guard body.count > limit else { return }
-                            connection.cancel()
-                            operation.end?(.failure(XDMError(.invalid, "The server sent far more data than expected.")))
+                        response: { response in
+                            head = response
+                            guard (200..<300).contains(response.statusCode) else {
+                                operation.end?(.failure(HTTPStatusError(status: response.statusCode, retryAfter: response.retryAfter)))
+                                return false
+                            }
+                            // A server without range support answers 200 with the whole file.
+                            if response.statusCode == 200 { wanted = range }
+                            return true
+                        },
+                        data: { data in
+                            var piece = data
+                            if let wanted {
+                                let from = min(max(0, wanted.lowerBound - position), Int64(data.count))
+                                let to = min(max(0, wanted.upperBound - position), Int64(data.count))
+                                piece = data.dropFirst(Int(from)).prefix(Int(max(0, to - from)))
+                            }
+                            position += Int64(data.count)
+                            if let onData {
+                                do { try onData(piece) } catch { operation.end?(.failure(error)); return }
+                            } else {
+                                body.append(piece)
+                            }
+                            if let wanted, position >= wanted.upperBound, let head { operation.end?(.success((body, head))); return }
+                            if position > Int64(limit) {
+                                operation.end?(.failure(XDMError(.invalid, "The server sent far more data than expected.")))
+                            }
                         },
                         finish: { error in
-                            operation.end?(Self.outcome(error: error, head: head, body: body, range: range))
+                            if let error { operation.end?(.failure(error)); return }
+                            guard let head else { operation.end?(.failure(URLError(.badServerResponse))); return }
+                            let expected = head.isIdentityEncoded ? head.expectedContentLength : -1
+                            if wanted != nil || position < expected { operation.end?(.failure(URLError(.networkConnectionLost))); return }
+                            operation.end?(.success((body, head)))
                         }))
+                    if let timeout {
+                        queue.asyncAfter(deadline: .now() + timeout) { operation.end?(.failure(URLError(.timedOut))) }
+                    }
                 }
             }
         } onCancel: {
-            queue.async { [connection] in
+            queue.async {
                 operation.isCancelled = true
-                guard operation.end != nil else { return }
-                connection.cancel()
                 operation.end?(.failure(CancellationError()))
             }
         }
-    }
-
-    private static func outcome(error: Error?, head: HTTPURLResponse?, body: Data,
-                                range: Range<Int64>?) -> Swift.Result<Result, Error> {
-        if let error { return .failure(error) }
-        guard let head else { return .failure(URLError(.badServerResponse)) }
-        guard (200..<300).contains(head.statusCode) else {
-            return .failure(HTTPStatusError(status: head.statusCode, retryAfter: head.retryAfter))
-        }
-        if head.isIdentityEncoded, head.expectedContentLength > 0, Int64(body.count) < head.expectedContentLength {
-            return .failure(URLError(.networkConnectionLost))
-        }
-        // A server without range support answers 200 with the whole file.
-        if let range, head.statusCode == 200 {
-            guard Int64(body.count) >= range.upperBound else { return .failure(URLError(.badServerResponse)) }
-            return .success((body.subdata(in: Int(range.lowerBound)..<Int(range.upperBound)), head))
-        }
-        return .success((body, head))
     }
 }
 

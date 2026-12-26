@@ -206,9 +206,19 @@ final class CryptoTests: XCTestCase {
         // SP 800-38A F.2.2, CBC-AES128.Decrypt
         let cipher = hex("7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7")
         let plain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
-        let result = try Crypto.decryptAES128CBC(cipher, key: hex("2b7e151628aed2a6abf7158809cf4f3c"), iv: hex("000102030405060708090a0b0c0d0e0f"))
-        XCTAssertEqual(result, plain)
-        XCTAssertThrowsError(try Crypto.decryptAES128CBC(cipher.dropLast(), key: hex("2b7e151628aed2a6abf7158809cf4f3c"), iv: Data(count: 16)))
+        let key = hex("2b7e151628aed2a6abf7158809cf4f3c"), iv = hex("000102030405060708090a0b0c0d0e0f")
+        // However the data is cut up, the result has to be the same.
+        for size in [1, 7, 16, 17, 40, 64] {
+            let decryptor = try CBCDecryptor(key: key, iv: iv)
+            var result = Data(), rest = cipher[...]
+            while !rest.isEmpty { result += try decryptor.update(rest.prefix(size)); rest = rest.dropFirst(size) }
+            result += try decryptor.finish()
+            XCTAssertEqual(result, plain, "in pieces of \(size)")
+        }
+        let short = try CBCDecryptor(key: key, iv: iv)
+        _ = try short.update(cipher.dropLast())
+        XCTAssertThrowsError(try short.finish())
+        XCTAssertThrowsError(try CBCDecryptor(key: Data(count: 5), iv: iv))
     }
 
     func testSHA256() throws {
