@@ -2,24 +2,24 @@ import Foundation
 
 public enum Filename {
     /// Makes a string safe to use as a single path component on APFS.
-    public static func sanitize(_ raw: String, fallback: String = "download") -> String {
+    public static func sanitize(_ raw: String, fallback: String = "download", limit: Int = 200) -> String {
         var name = String(raw.unicodeScalars.map { scalar -> Character in
             if scalar == "/" || scalar == ":" || scalar == "\\" { return "-" }
             return CharacterSet.controlCharacters.contains(scalar) ? " " : Character(scalar)
         })
         name = name.split(whereSeparator: { $0 == " " }).joined(separator: " ")
-        while name.hasPrefix(".") { name.removeFirst() } // would become a hidden file
-        name = name.trimmingCharacters(in: .whitespaces)
+        // A dot in front would hide the file. One at the end would meet the one of the extension.
+        let outside = CharacterSet(charactersIn: ". ")
+        name = name.trimmingCharacters(in: outside)
         if name.isEmpty { return fallback }
 
-        // Leave room under the 255-byte limit for " (12)" and temporary suffixes, and keep the extension.
-        let limit = 200
+        // The usual limit leaves room under the 255 bytes of the file system for " (12)" and temporary suffixes.
         guard name.utf8.count > limit else { return name }
         let ext = (name as NSString).pathExtension
         let keep = ext.isEmpty || ext.utf8.count > 12 ? "" : "." + ext
         var stem = keep.isEmpty ? name : String(name.dropLast(keep.count))
         while stem.utf8.count + keep.utf8.count > limit { stem.removeLast() }
-        return stem.trimmingCharacters(in: .whitespaces) + keep
+        return stem.trimmingCharacters(in: outside) + keep
     }
 
     /// `get.php` is the program that hands a file out, not the file.

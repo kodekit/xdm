@@ -42,6 +42,9 @@ public struct Quality: Codable, Equatable, Identifiable, Sendable {
     /// Another encoding of a resolution that is already listed.
     public var isAlternate = false
     public var isSilent = false
+
+    /// The encoding of the picture, if QuickTime Player on an Intel Mac has no decoder for it.
+    var codecOfOtherPlayers: String? { kind == .video ? ["VP8", "VP9", "AV1"].first(where: codecs.hasPrefix) : nil }
 }
 
 /// What to download when the exact choice is not known, for example for each video of a playlist.
@@ -326,9 +329,9 @@ struct FormatPicker {
     private func container(_ video: MediaFormat, _ sound: MediaFormat?) -> String {
         if sound == nil, video.transport == .file { return video.ext.isEmpty || video.ext == "unknown_video" ? "mp4" : video.ext }
         let v = video.video, a = sound == nil ? video.audio : sound?.audio
-        let mp4Video: [Codec.Family?] = [.h264, .hevc, .av1, .dolbyVision, nil], mp4Audio: [Codec.Family?] = [.aac, .mp3, .ac3, .eac3, nil]
-        if mp4Video.contains(v), mp4Audio.contains(a) { return "mp4" }
-        if [.vp9, .vp8, .av1].contains(v), [.opus, .vorbis, nil].contains(a) { return "webm" }
-        return "mkv"
+        if [.vp9, .vp8, .av1].contains(v), [.opus, .vorbis].contains(a) || a == nil && video.ext == "webm" { return "webm" }
+        // Facebook's VP9 comes with AAC. Matroska would hold that too, but nothing on a new Mac opens it.
+        let mp4Video: [Codec.Family?] = [.h264, .hevc, .av1, .vp9, .dolbyVision, nil], mp4Audio: [Codec.Family?] = [.aac, .mp3, .ac3, .eac3, nil]
+        return mp4Video.contains(v) && mp4Audio.contains(a) ? "mp4" : "mkv"
     }
 }

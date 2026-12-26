@@ -61,7 +61,7 @@ echo "Building FFmpeg $FFMPEG"
     --enable-muxer=mp4,mov,ipod,matroska,webm,mpegts,mp3,adts,ogg,opus,flac,wav,srt,webvtt,ass,null,image2,ffmetadata \
     --enable-parser=h264,hevc,av1,vp8,vp9,mpegvideo,aac,aac_latm,ac3,opus,mpegaudio,vorbis,flac,mjpeg,png \
     --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,extract_extradata,vp9_superframe,vp9_superframe_split,vp9_raw_reorder,av1_frame_merge,av1_frame_split,av1_metadata,h264_metadata,hevc_metadata,setts,null,opus_metadata,pgs_frame_merge \
-    --enable-decoder=h264,hevc,mpeg2video,mp2,aac,aac_latm,opus,vorbis,mp3,mp3float,ac3,eac3,flac,pcm_s16le,webvtt,subrip,srt,ass,ssa,movtext,mjpeg,png,webp \
+    --enable-decoder=h264,hevc,vp9,mpeg2video,mp2,aac,aac_latm,opus,vorbis,mp3,mp3float,ac3,eac3,flac,pcm_s16le,webvtt,subrip,srt,ass,ssa,movtext,mjpeg,png,webp \
     --enable-encoder=libmp3lame,aac,flac,pcm_s16le,wrapped_avframe,movtext,subrip,srt,webvtt,ass,mjpeg,png \
     --enable-filter=aresample,aformat,anull,null,format,scale,atrim,trim,concat,asetpts,setpts,blackdetect,silencedetect --enable-swscale --enable-libmp3lame
   make -j"$JOBS" ffmpeg ffprobe

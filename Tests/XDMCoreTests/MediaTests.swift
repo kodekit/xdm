@@ -113,6 +113,21 @@ final class QualityTests: XCTestCase {
         XCTAssertEqual(picker.qualities().first?.container, "mkv")
     }
 
+    func testContainers() {
+        func container(_ video: String, _ sound: String?, _ ext: String = "mp4") -> String? {
+            let sounds = sound.map { [format(["vcodec": "none", "acodec": $0, "tbr": 100.0, "ext": "m4a"], 2)] } ?? []
+            return FormatPicker(formats: [format(["vcodec": video, "acodec": "none", "height": 720, "width": 1280, "ext": ext, "protocol": "m3u8_native"], 1)] + sounds, duration: 5).qualities().first?.container
+        }
+        XCTAssertEqual(container("vp09.00.40.08", "mp4a.40.5"), "mp4", "Facebook")
+        XCTAssertEqual(container("vp9", "opus", "webm"), "webm")
+        XCTAssertEqual(container("vp9", nil, "webm"), "webm")
+        XCTAssertEqual(container("vp09.00.40.08", nil), "mp4")
+        XCTAssertEqual(container("av01.0.08M.08", "opus"), "webm")
+        XCTAssertEqual(container("av01.0.08M.08", "mp4a.40.2"), "mp4")
+        XCTAssertEqual(container("avc1.640028", "opus"), "mkv")
+        XCTAssertEqual(container("vp8", "mp4a.40.2"), "mkv")
+    }
+
     func testSilentVideoSaysSo() {
         let row = FormatPicker(formats: [format(["vcodec": "avc1", "acodec": "none", "height": 720, "width": 1280])], duration: 5).qualities()
         XCTAssertEqual(row.count, 1)

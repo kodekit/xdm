@@ -170,6 +170,7 @@ final class FilenameTests: XCTestCase {
         XCTAssertEqual(name(#"attachment; filename=".bashrc""#), "bashrc")
         XCTAssertEqual(Filename.sanitize("a\u{0}b\nc"), "a b c")
         XCTAssertEqual(Filename.sanitize("..."), "download")
+        XCTAssertEqual(Filename.sanitize(" .. Swipe left to see more. "), "Swipe left to see more")
     }
 
     func testLongNamesKeepTheirExtension() {

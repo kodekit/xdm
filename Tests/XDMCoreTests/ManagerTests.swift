@@ -201,6 +201,25 @@ final class ManagerTests: XCTestCase {
         XCTAssertEqual(leftovers(), [])
     }
 
+    /// Facebook serves such pairs. Without a decoder for VP9, FFmpeg writes an MP4 that nothing can play, and calls it a success.
+    func testJoinsVP9IntoMP4() async throws {
+        let page = try servePage { json in
+            var formats = json["formats"] as! [[String: Any]]
+            formats[1].merge(["url": self.server.url("/m/clip.webm").absoluteString, "vcodec": "vp09.00.10.08"]) { $1 }
+            json["formats"] = formats
+        }
+        await manager.add(Item(url: page, source: .media(Want()), folder: downloads))
+        let done = try await result()
+        XCTAssertEqual(done.file?.pathExtension, "mp4", done.error ?? "")
+        let log = try await Subprocess.run(Tools.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path]).errors
+        XCTAssertTrue(log.contains("Video: vp9") && log.contains("vp09") && log.contains("yuv420p") && log.contains("Audio: aac"), log)
+        XCTAssertNotNil(try Data(contentsOf: done.file!).range(of: Data("vpcC".utf8)), "players need this description")
+        XCTAssertEqual(done.note, "VP9 plays in VLC, IINA and Chrome, but not in QuickTime Player.")
+        let (flash, beep) = try await flashAndBeep(done.file!)
+        XCTAssertEqual(flash, 3, accuracy: 0.05)
+        XCTAssertEqual(beep, 3, accuracy: 0.05)
+    }
+
     func testExtractsSound() async throws {
         let page = try servePage()
         await manager.add(Item(url: page, source: .media(Want(.mp3)), folder: downloads))
@@ -335,6 +354,21 @@ final class ManagerTests: XCTestCase {
         XCTAssertEqual(items.map(\.error), ["Video unavailable", "Video unavailable"])
         XCTAssertEqual(items[0].folder.lastPathComponent, "My list")
         XCTAssertEqual(items[0].source, .media(Want(.mp3)))
+    }
+
+    /// Instagram gives every video of a post the same title, however long it is.
+    func testVideosOfOnePostKeepTheirOrder() async throws {
+        server.file("/v.mp4", try Data(contentsOf: fixture("media/clip.mp4")))
+        for title in ["Swipe left to see more.", String(repeating: "🎉", count: 90)] {
+            let video: [String: Any] = ["title": title, "formats": [["format_id": "1", "url": server.url("/v.mp4").absoluteString, "ext": "mp4", "protocol": "https", "height": 90, "vcodec": "avc1", "acodec": "mp4a.40.2"]]]
+            fake.answer(json: ["_type": "playlist", "title": "Post", "entries": [video, video, video]])
+            await manager.add(Item(url: URL(string: "https://video.example/p/\(title.count)")!, source: .media(Want()), folder: downloads))
+            try await wait { $0.count == 3 && $0.allSatisfy { $0.state == .completed } }
+            let names = manager.snapshot.items.map { $0.file!.lastPathComponent }
+            XCTAssertTrue(zip(names, 1...3).allSatisfy { $0.hasSuffix(" \($1).mp4") }, "\(names)")
+            if title.hasPrefix("Swipe") { XCTAssertEqual(names[1], "Swipe left to see more 2.mp4") }
+            await manager.clearFinished()
+        }
     }
 
     func testListThatListsItselfEnds() async throws {

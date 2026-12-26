@@ -40,18 +40,19 @@ jobs:
           npm install --silent --prefix /tmp/playwright playwright-core
           scripts/test-browser.sh
       # LAB begin
-      - name: "Lab: network and sites"
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 3
-        run: mkdir -p out; scripts/lab/network.sh
-      - name: "Lab: the app as someone downloads it"
-        if: always() && steps.app.outcome == 'success'
-        timeout-minutes: 4
-        run: scripts/lab/first.sh
       - name: "Lab: Google Chrome as people have it"
+        id: walk
         if: always() && steps.app.outcome == 'success'
         timeout-minutes: 5
-        run: scripts/lab/chrome.sh "Google Chrome" chrome
+        run: mkdir -p out; scripts/lab/chrome.sh "Google Chrome" chrome
+      - name: "Lab: what macOS can play"
+        if: always() && steps.app.outcome == 'success'
+        timeout-minutes: 3
+        run: scripts/lab/plays.sh
+      - name: "Lab: Google Chrome once more"
+        if: always() && steps.walk.outcome == 'failure'
+        timeout-minutes: 4
+        run: scripts/lab/chrome.sh "Google Chrome" chrome2 --disable-gpu
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -225,7 +225,8 @@ public actor DownloadManager {
         case .success(.finished(let file, let note)):
             items[i].state = .completed
             items[i].file = file
-            items[i].note = note
+            let hint = items[i].quality?.codecOfOtherPlayers.map { "\($0) plays in VLC, IINA and Chrome, but not in QuickTime Player." }
+            items[i].note = note != nil || hint != nil ? [note, hint].compactMap { $0 }.joined(separator: " ") : nil
             items[i].finished = Date()
             items[i].context = HTTPContext() // no reason to keep cookies any longer
             if Prober.isInlinePlaylist(items[i].url), let page = items[i].page { items[i].url = page }
@@ -237,8 +238,11 @@ public actor DownloadManager {
         case .success(.several(let info)):
             let parent = items.remove(at: i)
             let folder = parent.folder.appendingPathComponent(Filename.sanitize(info.title), isDirectory: true)
-            for entry in info.entries.reversed() {
+            let sameTitle = Dictionary(grouping: info.entries, by: \.title).filter { $0.value.count > 1 }
+            for (n, entry) in info.entries.enumerated().reversed() {
                 var child = Item(url: entry.url, source: parent.source, title: entry.title, folder: folder, context: parent.context)
+                // All videos of a post have its title. Numbers keep them in order.
+                if sameTitle[entry.title] != nil { child.name = Filename.sanitize(entry.title, limit: 180) + " \(n + 1)" }
                 (child.page, child.playlistIndex, child.thumbnail, child.ytdlpOptions) = (parent.page ?? info.url, entry.index, entry.thumbnail, parent.ytdlpOptions)
                 child.depth = (parent.depth ?? 0) + 1
                 child.state = .queued

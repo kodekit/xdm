@@ -44,6 +44,9 @@ After an update of XDM, click the round arrow on XDM's card in `chrome://extensi
 Move the pointer over a video, click **Download**, pick a quality. The toolbar icon lists all videos and streams of a page,
 and the context menu has *Download link with XDM*. In the app, ⌘V adds the links you have copied.
 
+XDM offers H.264 first, because it plays everywhere. Above 1080p YouTube has only VP9 and AV1, and so do some videos on
+Facebook. QuickTime Player on an Intel Mac cannot show these; VLC, IINA and Chrome can.
+
 | Key | |
 | --- | --- |
 | ⌘N, ⌘V | Add a download, add the copied links |

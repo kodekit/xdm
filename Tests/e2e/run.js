@@ -89,7 +89,7 @@ function fakeYTDLP() {
   fs.writeFileSync(file, `#!/bin/sh
 for a in "$@"; do last="$a"; done
 echo "$last" >> '${work}/looked-up'
-case "$last" in *QUICK*) sleep 2;; esac
+case "$last" in *QUICK*) for i in 1 2 3 4 5 6 7 8 9; do [ -e '${work}/chosen' ] || sleep 1; done;; esac
 case "$last" in *broken*) echo 'ERROR: [x] 1: Unable to extract data' >&2; exit 1;; esac
 case "$last" in *private*) echo 'ERROR: [x] 1: This video is private. Sign in to see it' >&2; exit 1;; esac
 sed "s|LINK|$last|" '${work}/answer.json'
@@ -267,18 +267,19 @@ const tests = {
     const p = await open('https://www.youtube.com/watch?v=QUICKvideo1', video(`src="${base}/media/clip.mp4"`));
     await openMenu(p);
     await click(p, await find(p, 'row', 'MP3'));
+    fs.writeFileSync(path.join(work, 'chosen'), ''); // the list comes only now, however slow this computer is
     await arrived('Video of the page.mp3');
   },
   async 'click in the moment the list arrives'() {
     const p = await context.newPage();
     await p.goto(`chrome-extension://${ID}/popup.html`);
-    const picks = (waited, pause) => p.evaluate(async ([waited, pause]) => {
-      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), picked = [], sleep = ms => new Promise(r => setTimeout(r, ms));
+    const picks = (waited, pause) => p.evaluate(([waited, pause]) => {
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), picked = [];
       menu.close();
       menu.port = { postMessage: message => picked.push(message.pick), disconnect() {} };
-      await sleep(waited);
+      menu.asked -= waited; // instead of waiting, which would take a slow computer longer than planned
       menu.list([{ title: 'Video', rows: [{ label: '1080p' }] }]);
-      await sleep(pause);
+      menu.replaced -= pause;
       menu.element.querySelector('.row').dispatchEvent(new MouseEvent('click', { detail: 1 }));
       return picked;
     }, [waited, pause]);

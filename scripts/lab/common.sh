@@ -3,7 +3,7 @@ cd "$(dirname "$0")/../.."; mkdir -p out/shots
 ROOT=$PWD
 # T SECONDS COMMAND...: runs a command for at most this long and takes everything it started along with it
 T() { perl -e 'my $t=shift; my $p=fork; if(!$p){setpgrp(0,0); exec @ARGV; exit 127} $SIG{ALRM}=sub{kill "KILL",-$p; waitpid $p,0; print "(stopped after $t s: @ARGV)\n"; exit 142}; alarm $t; waitpid $p,0; my $s=$?; kill "TERM",-$p; exit($s & 127 ? 128+($s & 127) : $s>>8)' "$@"; }
-shot() { screencapture -x "out/shots/$1.png"; }
+shot() { T 10 screencapture -x "out/shots/$1.png"; }
 ui() { T 15 osascript -e "tell application \"System Events\" to tell process \"XDM\" to $1" 2>&1; }
 # What these experiments start. Whatever was running before the first of them is left alone.
 OURS='XDM\.app/Contents/|Google Chrome for Testing\.app/Contents/|Google Chrome\.app/Contents/|CoreServicesUIAgent\.app/Contents/'
