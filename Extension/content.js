@@ -6,7 +6,7 @@
   let ui = null, video = null, menu = null, hideTimer = 0, follow = 0, lastMove = 0;
 
   // An embedded player follows the choice made for the page around it.
-  const site = new URL([...location.ancestorOrigins].at(-1) ?? location.origin.replace('null', 'https://unknown')).hostname;
+  const site = new URL(([...location.ancestorOrigins].at(-1) ?? location.origin).replace(/^null$/, 'https://unknown')).hostname;
   const isOff = () => !settings.button || settings.excluded.includes(site) || !chrome.runtime?.id;
   chrome.storage.local.get(settings).then(stored => { settings = stored; });
   chrome.storage.onChanged.addListener((changes, area) => {

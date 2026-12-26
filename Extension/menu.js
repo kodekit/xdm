@@ -49,14 +49,20 @@ globalThis.XDMMenu = (() => {
       this.look();
     }
 
-    close() { this.port?.disconnect(); this.port = null; }
+    close() { clearInterval(this.pulse); this.port?.disconnect(); this.port = null; }
 
     look(change = {}) {
       Object.assign(this.query, change);
       this.close();
-      this.port = chrome.runtime.connect({ name: 'menu' });
-      this.port.onMessage.addListener(message => this.receive(message));
-      this.port.onDisconnect.addListener(() => { if (this.port && !this.isDone) this.fail({ message: 'The connection was lost.' }); });
+      const port = this.port = chrome.runtime.connect({ name: 'menu' });
+      port.onMessage.addListener(message => this.receive(message));
+      port.onDisconnect.addListener(() => {
+        if (this.port !== port) return;
+        this.close();
+        if (!this.isDone) this.fail({ message: 'The connection was lost.' });
+      });
+      // After half a minute of silence Chrome stops the background script, which knows what the rows stand for.
+      this.pulse = setInterval(() => port.postMessage({ type: 'stay' }), 20_000);
       this.isDone = false;
       this.port.postMessage({ type: 'look', ...this.query });
       const waiting = make('div', 'note', make('span', 'spin'), 'Looking for qualities…');
@@ -80,7 +86,7 @@ globalThis.XDMMenu = (() => {
       button.title = detail;
       button.dataset.pick = JSON.stringify(pick);
       button.addEventListener('click', () => {
-        if (!this.port) return;
+        if (!this.port) return this.look(); // the list is no longer valid
         button.disabled = true;
         button.lastChild.textContent = '…';
         this.port.postMessage({ type: 'pick', pick });

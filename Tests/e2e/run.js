@@ -206,6 +206,17 @@ const tests = {
     await until('the button hides', async () => { const pill = (await inspect(p)).find(e => e.class === 'pill'); return !(await middle(p, pill)); });
     await openMenu(p);
   },
+  async 'background script stopped while the menu is open'(open) {
+    const p = await open('/direct');
+    await openMenu(p);
+    await find(p, 'row', '90p MP4');
+    await browser.stopBackground();
+    await p.bringToFront();
+    await click(p, await find(p, 'row', '90p MP4'));
+    await until('the list again', async () => !(await rows(p)).some(r => r.includes('…')) && (await rows(p))[0]?.startsWith('90p MP4'));
+    await click(p, await find(p, 'row', '90p MP4'));
+    await find(p, 'row', 'Added to XDM');
+  },
   async 'YouTube'(open) {
     const p = await open('https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=5s', `
       <ytd-app><div id="movie_player" class="html5-video-player">${video(`src="${base}/media/clip.mp4"`)}<a class="ytp-title-link" href="https://www.youtube.com/watch?v=aqz-KE-bpKQ">t</a></div>
@@ -349,7 +360,8 @@ const tests = {
   },
 };
 
-let context, background;
+let context, browser;
+const background = { evaluate: async (...all) => (await browser.background()).evaluate(...all) };
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -357,9 +369,11 @@ let context, background;
   if (shots) fs.mkdirSync(shots, { recursive: true });
   const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), XDM_FFMPEG: ffmpeg };
   const app = await startApp({ bin, env, folder: downloads });
-  const browser = await launch({ profile, bin, env });
-  ({ context, background } = browser);
-  background.on('console', m => console.log(`      background: ${m.text()}`));
+  browser = await launch({ profile, bin, env });
+  context = browser.context;
+  const listen = worker => worker.on('console', m => console.log(`      background: ${m.text()}`));
+  listen(await browser.background());
+  context.on('serviceworker', listen);
   const open = async (address, html) => {
     const p = await context.newPage();
     p.errors = [];

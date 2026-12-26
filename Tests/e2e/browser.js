@@ -32,8 +32,23 @@ async function launch({ profile, bin, env, args = [] }) {
   const connection = await chromium.connectOverCDP(address);
   const context = connection.contexts()[0];
   await (await connection.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' }); // undo what Playwright sets
-  const background = await until('the extension', () => context.serviceWorkers().find(w => w.url().includes(ID)));
-  return { context, background, close: async () => { await connection.close(); browser.kill(); } };
+  const background = () => until('the extension', () => context.serviceWorkers().findLast(w => w.url().includes(ID)));
+  await background();
+  return {
+    context, background,
+    /** Ends the extension's background script, as Chrome does after a while without work. */
+    async stopBackground() {
+      const page = await context.newPage(), versions = new Map();
+      await page.goto(`chrome-extension://${ID}/icons/16.png`);
+      const session = await context.newCDPSession(page), own = () => [...versions.values()].find(v => v.scriptURL.includes(ID));
+      session.on('ServiceWorker.workerVersionUpdated', event => event.versions.forEach(v => versions.set(v.versionId, v)));
+      await session.send('ServiceWorker.enable');
+      await session.send('ServiceWorker.stopWorker', { versionId: (await until('the background script', own)).versionId });
+      await until('the end of the background script', () => own().runningStatus === 'stopped');
+      await page.close();
+    },
+    async close() { await connection.close(); browser.kill(); },
+  };
 }
 
 /** The app, or `xdm serve`, which is the app without its windows. `folder` is where its downloads go. */
