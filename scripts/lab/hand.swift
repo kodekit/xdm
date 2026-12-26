@@ -2,7 +2,8 @@
 //   hand where "Google Chrome" "Developer mode"     prints the middle of the first element with that text
 //   hand read "Google Chrome" "Address and search bar"    prints all its texts
 //   hand tree Finder                                prints what can be seen, for finding out why something was not found
-//   hand move X Y · hand click X Y · hand drag X1 Y1 X2 Y2
+//   hand press NotificationCenter Allow             uses a button, or what an element offers under that name
+//   hand move X Y · hand click X Y · hand drag X1 Y1 X2 Y2 · hand drop X Y
 //   hand window XDM                                 prints the number of its largest window, for screencapture -l
 //   hand display 960 540 2                          a screen of that many points with so many pixels per point
 import AppKit
@@ -40,8 +41,9 @@ func program(_ name: String) -> AXUIElement {
     return element
 }
 var last = CGPoint.zero
+let source = CGEventSource(stateID: .hidSystemState)
 func mouse(_ type: CGEventType, _ x: Double, _ y: Double, clicks: Int64 = 1) {
-    let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)!
+    let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)!
     event.setIntegerValueField(.mouseEventClickState, value: clicks)
     event.setIntegerValueField(.mouseEventDeltaX, value: Int64(x - last.x)); event.setIntegerValueField(.mouseEventDeltaY, value: Int64(y - last.y))
     event.post(tap: .cghidEventTap); last = CGPoint(x: x, y: y); usleep(12_000)
@@ -64,7 +66,7 @@ case "where":
 case "read":
     walk(program(words[1])) { element, _ in
         let t = texts(element); guard t.contains(words[2]) else { return false }
-        print(t.joined(separator: " | ")); return true
+        print(t.joined(separator: " | "), get(element, "AXValue") as? Int ?? ""); return true
     }
 case "tree":
     walk(program(words[1]), limit: 1500) { element, depth in
@@ -78,13 +80,28 @@ case "click":
     mouse(.leftMouseDown, numbers[0], numbers[1]); usleep(60_000); mouse(.leftMouseUp, numbers[0], numbers[1])
 case "drag":
     let (x1, y1, x2, y2) = (numbers[0], numbers[1], numbers[2], numbers[3])
-    mouse(.mouseMoved, x1, y1); usleep(300_000); mouse(.leftMouseDown, x1, y1); usleep(400_000)
+    func hold(_ seconds: Double, _ x: Double, _ y: Double) {
+        let end = Date() + seconds; var i = 0
+        while Date() < end { mouse(.leftMouseDragged, x + Double(i % 2), y); usleep(30_000); i += 1 }
+    }
+    mouse(.mouseMoved, x1, y1); usleep(300_000); mouse(.leftMouseDown, x1, y1); usleep(500_000)
     // The Finder needs a while to begin a drag here. Letting go before it has begun leaves the thing hanging in the air.
-    for i in 1...12 { mouse(.leftMouseDragged, x1 + Double(i), y1 + Double(i)); usleep(30_000) }
-    for i in 0...30 { mouse(.leftMouseDragged, x1 + 12 + Double(i % 2), y1 + 12); usleep(70_000) }
-    for i in 1...60 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 60, y1 + (y2 - y1) * Double(i) / 60); usleep(8_000) }
-    for i in 0...30 { mouse(.leftMouseDragged, x2 + Double(i % 2), y2); usleep(60_000) }
-    mouse(.leftMouseUp, x2, y2); usleep(200_000)
+    for i in 1...6 { mouse(.leftMouseDragged, x1 + Double(i) * 2, y1 + Double(i) * 2); usleep(40_000) }
+    hold(2.5, x1 + 12, y1 + 12)
+    for i in 1...25 { mouse(.leftMouseDragged, x1 + (x2 - x1) * Double(i) / 25, y1 + (y2 - y1) * Double(i) / 25); usleep(20_000) }
+    hold(2.5, x2, y2)
+    mouse(.leftMouseUp, x2, y2); usleep(300_000)
+case "drop": mouse(.leftMouseUp, numbers[0], numbers[1]); usleep(300_000)
+case "press":
+    var known: Set<String> = [], isDone = false
+    walk(program(words[1])) { element, _ in
+        var list: CFArray?
+        guard AXUIElementCopyActionNames(element, &list) == .success, let names = list as? [String] else { return false }
+        known.formUnion(names)
+        guard let action = names.first(where: { $0.contains("Name:\(words[2])\n") }) ?? (texts(element).contains(words[2]) && names.contains("AXPress") ? "AXPress" : nil) else { return false }
+        isDone = AXUIElementPerformAction(element, action as CFString) == .success; return true
+    }
+    print(isDone ? "pressed: \(words[2])" : "not pressed: \(words[2]); there is: \(known.sorted())")
 case "window":
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let own = all.compactMap { w -> (Int, Double)? in

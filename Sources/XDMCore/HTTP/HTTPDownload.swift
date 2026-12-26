@@ -247,11 +247,7 @@ public final class HTTPDownload: @unchecked Sendable {
         return Double(segment.remaining) / speed
     }
 
-    /// Opening many connections only to hold each one back would be pointless under a low speed limit.
-    private var allowedLanes: Int {
-        guard let limit = limiter?.bytesPerSecond, limit > 0 else { return laneLimit }
-        return max(1, min(laneLimit, Int(limit / (256 << 10))))
-    }
+    private var allowedLanes: Int { limiter?.connections(atMost: laneLimit) ?? laneLimit }
 
     /// The largest range worth asking for at once. Under a speed limit that is about a second's worth, because
     /// data already on its way cannot be held back.

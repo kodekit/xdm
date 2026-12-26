@@ -84,6 +84,23 @@ case "look", "get":
         item.page = lookup.page
         item.ytdlpOptions = ytdlp
         await manager.add(item)
+        // Control-C ends a recording, which is kept. Of any other download nothing stays behind.
+        let interruptions = [SIGINT, SIGTERM, SIGHUP].map { number -> DispatchSourceSignal in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number)
+            source.setEventHandler {
+                Task {
+                    let items = manager.snapshot.items, recording = items.filter { $0.isLive && $0.state == .downloading }
+                    if !recording.isEmpty { return await manager.pause(recording.map(\.id)) }
+                    await manager.remove(items.map(\.id))
+                    try? FileManager.default.removeItem(at: store)
+                    exit(130)
+                }
+            }
+            source.resume()
+            return source
+        }
+        defer { interruptions.forEach { $0.cancel() } }
         while true {
             try await Task.sleep(nanoseconds: 300_000_000)
             let now = manager.snapshot

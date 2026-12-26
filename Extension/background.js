@@ -26,8 +26,9 @@ chrome.runtime.onConnect.addListener(port => {
 
 async function look(query, sender, menu, send) {
   // Only our own popup may name a tab; a page is always asked about itself.
-  const isPopup = sender.url.startsWith(chrome.runtime.getURL(''));
-  const tab = isPopup ? await chrome.tabs.get(query.tab) : sender.tab, frame = isPopup ? tab.url : sender.url;
+  const isPopup = sender.url.startsWith(chrome.runtime.getURL('')), tab = isPopup ? await chrome.tabs.get(query.tab) : sender.tab;
+  // A frame without an address of its own, such as `about:srcdoc`, belongs to the page around it.
+  const frame = !isPopup && /^https?:/.test(sender.url) ? sender.url : tab.url;
   const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id).catch(error => ({ ...c, error }))));
   const candidates = await candidatesFor(query, tab, frame, sender.documentId);
   if (!candidates.length) throw Object.assign(new Error('No video was found on this page.'), { kind: 'none' });
@@ -158,7 +159,7 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  const frame = info.frameUrl ?? info.pageUrl, isWeb = url => /^https?:/.test(url ?? '');
+  const isWeb = url => /^https?:/.test(url ?? ''), frame = [info.frameUrl, info.pageUrl].find(isWeb);
   const url = [info.menuItemId === 'link' && info.linkUrl, info.menuItemId === 'media' && info.srcUrl, frame].find(isWeb);
   if (!url) return;
   try {

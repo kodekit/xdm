@@ -93,16 +93,21 @@ public actor Prober {
     func media(_ lookup: Lookup, options: Options = Options(), fresh: Bool = false) async throws -> Details {
         let question = Question(lookup, options)
         if !fresh, let token = recent[question], let known = details(token), known.created > Date().addingTimeInterval(-600) { return known }
-        if let running = running[question] { return try await running.value }
-        let task = Task { [self] in
-            lookup.leadsToStream ? try await stream(lookup, options) : try await page(lookup, options)
+        let task = running[question] ?? Task { [self] in
+            defer { running[question] = nil }
+            let details = lookup.leadsToStream ? try await stream(lookup, options) : try await page(lookup, options)
+            try? Paths.writePrivate(JSONEncoder().encode(details), to: file(details.info.token))
+            recent[question] = details.info.token
+            return details
         }
         running[question] = task
-        defer { running[question] = nil }
-        let details = try await task.value
-        try? Paths.writePrivate(JSONEncoder().encode(details), to: file(details.info.token))
-        recent[question] = details.info.token
-        return details
+        return try await task.wait()
+    }
+
+    /// Ends all lookups, and with them the programs they started.
+    func stop() async {
+        running.values.forEach { $0.cancel() }
+        await YTDLPInstaller.shared.stop()
     }
 
     func details(_ token: String) -> Details? {

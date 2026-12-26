@@ -30,6 +30,7 @@ final class FakeYTDLP {
     private func read(_ name: String) -> String { (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "" }
     var calls: [String] { read("calls").split(separator: "\n").map(String.init) }
     var sessions: String { read("sessions") }
+    var running: [pid_t] { read("running").split(separator: "\n").compactMap { pid_t($0) } }
 }
 
 func fixture(_ name: String) -> URL { Bundle.module.resourceURL!.appendingPathComponent("Fixtures").appendingPathComponent(name) }
@@ -402,6 +403,29 @@ final class ProberTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: one.path), "a download may still be using the old one")
         _ = try await installer.update(force: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: one.path))
+    }
+
+    func testNobodyWaitsForAnInstallation() async throws {
+        unsetenv("XDM_YTDLP")
+        setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
+        defer { unsetenv("XDM_YTDLP_RELEASES") }
+        _ = try await release("1.0")
+        let archive = try Data(contentsOf: scratch["r.zip"]), path = "/r/yt-dlp_macos.zip"
+        server.file(path, archive, .init(rate: archive.count)) // takes a second
+        let installer = YTDLPInstaller(home: scratch["tools"]), one = Task { try await installer.executable() }, two = Task { try await installer.executable() }
+        while server.count(path) == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        let start = Date()
+        one.cancel()
+        do { _ = try await one.value; XCTFail("cancelled") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+        let program = try await two.value
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: program.path), "the other one still gets it")
+
+        let new = YTDLPInstaller(home: scratch["other"]), three = Task { try await new.executable() }, before = server.count(path)
+        while server.count(path) == before { try await Task.sleep(nanoseconds: 10_000_000) }
+        await new.stop()
+        do { _ = try await three.value; XCTFail("stopped") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch["other"].path), ["lock"], "nothing half finished stays")
     }
 
     func testTwoProcessesInstallOnlyOnce() async throws {

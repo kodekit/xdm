@@ -159,6 +159,9 @@ final class FilenameTests: XCTestCase {
         XCTAssertEqual(name(nil, "https://x.com/a/My%20File.tar.gz?sig=1"), "My File.tar.gz")
         XCTAssertEqual(name(nil, "https://x.com/get", "video/mp4; codecs=avc1"), "get.mp4")
         XCTAssertEqual(name(nil, "https://x.com/", "application/pdf"), "download.pdf")
+        XCTAssertEqual(name(nil, "https://x.com/get.php?id=7", "application/zip"), "get.zip")
+        XCTAssertEqual(name(nil, "https://x.com/get.php?id=7", "application/octet-stream"), "get.php")
+        XCTAssertEqual(name("attachment; filename=source.php", "https://x.com/get.php", "text/plain"), "source.php")
     }
 
     func testCannotEscapeTheDownloadFolder() {

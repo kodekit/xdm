@@ -428,15 +428,15 @@ final class HTTPDownloadTests: XCTestCase {
     }
 
     func testOnlyTheSilenceOfTheServerCounts() async throws {
-        @Sendable func load(_ path: String, limiter: RateLimiter? = nil) async -> (bytes: Int, error: Error?) {
+        @Sendable func load(_ path: String, limiter: RateLimiter? = nil) async -> (bytes: Int, largestPiece: Int, error: Error?) {
             let queue = DispatchQueue(label: "test"), connection = HTTPConnection(queue: queue, limiter: limiter, patience: 1)
             defer { queue.async { connection.invalidate() } }
             let request = HTTPContext().request(for: server.url(path))
             return await withCheckedContinuation { continuation in
                 queue.async {
-                    var bytes = 0
-                    connection.start(request, handler: .init(response: { _ in true }, data: { bytes += $0.count },
-                                                             finish: { continuation.resume(returning: (bytes, $0)) }))
+                    var bytes = 0, largest = 0
+                    connection.start(request, handler: .init(response: { _ in true }, data: { bytes += $0.count; largest = max(largest, $0.count) },
+                                                             finish: { continuation.resume(returning: (bytes, largest, $0)) }))
                 }
             }
         }
@@ -452,6 +452,7 @@ final class HTTPDownloadTests: XCTestCase {
         XCTAssertEqual((one.error as? URLError)?.code, .timedOut)
         XCTAssertNil(two.error, "the limit alone made the connection wait")
         XCTAssertEqual(two.bytes, 25_000)
+        XCTAssertLessThanOrEqual(two.largestPiece, 16 << 10, "a Mac receives all of it at once, but it must not count at once")
     }
 
     func testFetcher() async throws {

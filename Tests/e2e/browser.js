@@ -20,15 +20,19 @@ async function launch({ profile, bin, env, args = [] }) {
     name: 'com.kodekit.xdm', description: 'x', type: 'stdio', path: path.join(bin, 'xdm-host'), allowed_origins: [`chrome-extension://${ID}/`],
   }));
   const browser = spawn(process.env.XDM_BROWSER ?? chromium.executablePath(), [
-    `--user-data-dir=${profile}`, '--remote-debugging-port=0', `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+    `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
     '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen', '--password-store=basic', '--use-mock-keychain', '--window-size=1000,740',
     '--autoplay-policy=no-user-gesture-required', '--lang=en-US',
     '--disable-features=LocalNetworkAccessChecks', // the test pages of "public" sites load media from this computer
     ...process.env.HEADED ? [] : ['--headless=new'], ...process.platform === 'linux' ? ['--no-sandbox'] : [], ...args, 'about:blank',
-  ], { env, stdio: ['ignore', 'ignore', 'pipe'] });
-  let log = '';
-  browser.stderr.on('data', data => { log += data; });
+  ], { env, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  const [, , messages, input, output] = browser.stdio;
+  let log = '', answers = '';
+  messages.on('data', data => { log += data; });
+  output.on('data', data => { answers += data; });
   const address = await until('the browser', () => /DevTools listening on (ws:\S+)/.exec(log)?.[1], 40_000);
+  input.write(JSON.stringify({ id: 1, method: 'Extensions.loadUnpacked', params: { path: extension } }) + '\0'); // Google Chrome ignores --load-extension
+  assert.match(await until('the answer', () => answers.includes('\0') && answers), new RegExp(ID));
   const connection = await chromium.connectOverCDP(address);
   const context = connection.contexts()[0];
   await (await connection.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' }); // undo what Playwright sets
@@ -102,7 +106,11 @@ const find = (page, className, text = '', ms) => until(`${className} "${text}"`,
   }
 }, ms);
 const rows = async page => (await inspect(page)).filter(e => e.class.split(' ').includes('row')).map(e => e.text);
-const click = async (page, place) => { await page.mouse.move(place.x, place.y); await page.mouse.click(place.x, place.y); };
+const click = async (page, place) => {
+  await page.mouse.move(place.x, place.y);
+  if (/row/.test(place.class)) await sleep(400); // nobody reads a list any faster
+  await page.mouse.click(place.x, place.y);
+};
 async function openMenu(page, selector = 'video') {
   await page.locator(selector).first().scrollIntoViewIfNeeded();
   const box = await page.locator(selector).first().boundingBox();

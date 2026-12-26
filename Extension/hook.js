@@ -29,13 +29,13 @@
       }
     }
     const isInline = !/^https?:/.test(url);
-    tell({ url: isInline ? inline(text) : url, children: children(text, isInline ? location.href : url) });
+    tell({ url: isInline ? inline(text) : url, children: children(text, isInline ? document.baseURI : url) });
   }
 
   const tell = detail => document.dispatchEvent(new CustomEvent('xdm-playlist', { detail: JSON.stringify(detail) }));
 
   /** The playlist itself as an address, with every link in it spelled out. */
-  function inline(text, base = location.href) {
+  function inline(text, base = document.baseURI) {
     const absolute = address => { try { return new URL(address, base).href; } catch { return address; } };
     const full = text.split(/\r?\n/).map(line => line.startsWith('#')
       ? line.replace(/URI="([^"]+)"/, (_, address) => `URI="${absolute(address)}"`)

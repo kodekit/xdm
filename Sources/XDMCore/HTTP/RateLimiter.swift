@@ -16,6 +16,13 @@ public final class RateLimiter: @unchecked Sendable {
         set { state.with { $0 = State(rate: Double(max(0, newValue)), tokens: 0, last: Self.now) } }
     }
 
+    /// Opening many connections only to hold each one back would be pointless under a low limit. It would not even hold,
+    /// because the system receives some megabytes on every connection before anyone can say no.
+    func connections(atMost count: Int) -> Int {
+        let limit = bytesPerSecond
+        return limit > 0 ? max(1, min(count, Int(limit / (256 << 10)))) : count
+    }
+
     func note(_ received: Int) { take(received) }
 
     /// How long until the limit is respected again.

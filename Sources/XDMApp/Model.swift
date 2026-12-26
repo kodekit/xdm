@@ -42,6 +42,8 @@ final class Model {
         tell()
     }
 
+    func finishSaving() async { await saving?.value }
+
     func browserCalled() {
         let isFirst = lastCall == nil
         lastCall = Date()

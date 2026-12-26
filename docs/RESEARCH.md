@@ -11,6 +11,7 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 | QuickTime Player and Finder previews on Intel Macs cannot show AV1 or VP9. | H.264 with AAC in MP4 is offered first. The other encodings are one click away. |
 | GitHub offers `macos-26-intel`, a Tahoe virtual machine on Intel hardware. | The app is built and tested there, on the kind of processor it is meant for. |
 | macOS may ask the user when an app reads the clipboard without a paste. | XDM never watches the clipboard. ⌘V in the list opens the Add window with the link. |
+| On GitHub's virtual Macs the icon service of macOS crashes, and Chrome waits for it at every download. | `scripts/vm-icons.sh` repairs it there. Real Macs do not need this. |
 | Apps without a paid Apple certificate have to be allowed once under Privacy & Security. | The README explains it. `SIGN_IDENTITY` signs with a certificate if you have one. |
 
 ## Speed
@@ -24,6 +25,8 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 - A speed limit cannot rely on `URLSessionTask.suspend()`. *Measured* at a limit of 4 MB/s: a suspended transfer went on
   receiving, all 400 MB in under a second. If the receiving code waits instead, the limit holds to within a few percent
   and memory grows by 5 MB. `URLSession` takes that waiting for silence of the server, so XDM keeps its own clock.
+- *Measured*: macOS hands over up to 4 MB at once per connection. What is already on its way cannot be held back. Under a
+  limit XDM therefore asks for small ranges, opens fewer connections, and counts what arrives bit by bit.
 - Many servers limit the number of connections, end them early or have no ranges at all. The engine starts with one
   request, adds connections once ranges have proven to work, splits the stretch that would finish last, and gives
   connections up when a server refuses them.
@@ -61,7 +64,9 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   most 1 MB per message from it. `xdm-host` passes messages on to the running app, or starts it.
 - The background script of an extension is stopped after 30 seconds without work, so nothing important is only in memory.
 - Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
-  *Load unpacked*. The page for it, `chrome://extensions`, can be opened from outside on macOS.
+  *Load unpacked*. The page for it, `chrome://extensions`, can be opened from outside on macOS. The tests use
+  `Extensions.loadUnpacked` of the debugging interface.
+- Chrome shows PNG icons only; an SVG named in the manifest is ignored. Everything else is drawn from `Extension/icon.svg`.
 - Pages must not notice the button or break because of it. It lives in a closed shadow tree and is styled without
   inline style rules, so strict security policies do not matter.
 

@@ -180,7 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if question.runModal() != .alertFirstButtonReturn { return .terminateCancel }
         }
         server?.stop()
+        NSApp.windows.forEach { $0.makeFirstResponder(nil) } // a setting that was just typed counts
         Task {
+            await model.finishSaving()
             await model.manager.shutDown()
             NSApp.reply(toApplicationShouldTerminate: true)
         }

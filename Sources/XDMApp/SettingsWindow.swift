@@ -70,6 +70,11 @@ class Pane: NSViewController {
         refresh()
         preferredContentSize = view.fittingSize
     }
+    /// What was just typed counts, also if the window is closed or another page chosen right afterwards.
+    override func viewWillDisappear() {
+        view.window?.makeFirstResponder(nil)
+        super.viewWillDisappear()
+    }
 
     func checkbox(_ title: String, _ isOn: Bool, _ change: @escaping (Bool) -> Void) -> NSButton {
         let box = NSButton(checkboxWithTitle: title, target: nil, action: nil)
@@ -95,6 +100,8 @@ class Pane: NSViewController {
 
 @MainActor
 final class GeneralPane: Pane {
+    private var atLogin: NSButton?
+
     override func build() {
         let now = model.settings, model = model
         let folder = FolderChooser(now.folder) { url in model.change { $0.folder = url } }
@@ -102,11 +109,24 @@ final class GeneralPane: Pane {
         row("Save to:", folder)
         row("", checkbox("Sort files into Videos, Music, Documents and so on", now.usesCategoryFolders) { on in model.change { $0.usesCategoryFolders = on } })
         row("When finished:", checkbox("Show a notification", now.showsNotifications) { on in model.change { $0.showsNotifications = on } })
-        row("At login:", checkbox("Open XDM in the menu bar", SMAppService.mainApp.status == .enabled) { on in
-            do {
-                if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            } catch { NSApp.presentError(error) }
-        })
+        let box = checkbox("Open XDM in the menu bar", false) { [weak self] in self?.openAtLogin($0) }
+        atLogin = box
+        row("At login:", box)
+    }
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        showLogin()
+    }
+
+    /// The system keeps this setting, and the user can change it in the System Settings as well.
+    private func showLogin() { atLogin?.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+    private func openAtLogin(_ isOn: Bool) {
+        let app = SMAppService.mainApp
+        do {
+            if isOn { try app.register() } else { try app.unregister() }
+        } catch { if app.status != .requiresApproval { NSApp.presentError(error) } }
+        if isOn, app.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() } // switched off there, so it has to be switched on there
+        showLogin()
     }
 }
 

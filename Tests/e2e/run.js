@@ -4,7 +4,7 @@
 //   node Tests/e2e/run.js [name of a test, or a part such as 1/3]
 //
 // XDM_BIN        folder with the built `xdm` and `xdm-host` (default .build/debug)
-// XDM_BROWSER    path of a Chromium or Chrome for Testing (default: Playwright's own)
+// XDM_BROWSER    path of any Chrome or Chromium (default: Playwright's own)
 // XDM_APP        program inside a built XDM.app, to test with that instead of `xdm serve`
 // SHOTS          folder for screenshots
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
@@ -40,6 +40,7 @@ const routes = {
   '/sizes': () => page('Sizes', video().replace('></video>', '><source src="/media/clip.webm" label="480p"><source src="/media/clip.mp4" size="720"><source src="/media/video.mp4" title="Full HD 1080p"></video>')),
   '/strict': () => page('Strict', video('src="/media/clip.mp4"')),
   '/frame': () => page('Frame', '<iframe src="/direct" width="700" height="420" style="border:0"></iframe>'),
+  '/written': () => page('Written', `<iframe srcdoc='${video('src="/media/clip.mp4"')}' width="700" height="420" style="border:0"></iframe>`),
   '/nothing': () => page('Nothing', '<p>Text</p>'),
   '/files': () => page('Files', '<a id="ok" href="/get/big.zip">a</a> <a id="once" href="/once/big.zip">b</a> <a id="small" href="/get/small.zip">c</a>'),
 };
@@ -189,13 +190,21 @@ const tests = {
     assert.deepEqual(p.errors, []);
   },
   async 'video in an embedded frame'(open) {
-    const p = await open('/frame');
-    await sleep(500);
-    await p.mouse.move(200, 200);
-    await p.mouse.move(210, 220, { steps: 3 });
-    await sleep(150);
-    await p.mouse.move(215, 222);
-    await until('the button in the frame', async () => (await inspect(p)).some(e => e.class === 'pill'));
+    // The second frame has no address of its own, so the page around it counts.
+    for (const [address, searched] of [['/frame', '/direct'], ['/written', '/written']]) {
+      const p = await open(address);
+      await sleep(500);
+      await p.mouse.move(200, 200);
+      await p.mouse.move(210, 220, { steps: 3 });
+      await sleep(150);
+      await p.mouse.move(215, 222);
+      await click(p, await find(p, 'pill'));
+      await find(p, 'row', '90p MP4');
+      await click(p, await find(p, 'row', 'Search the page'));
+      await find(p, 'row', '1080p');
+      assert.equal(lookedUp().at(-1), base + searched);
+      assert.equal(seen.findLast(r => r.path === '/media/clip.mp4' && !r.headers['sec-fetch-mode']).headers.referer, base + searched);
+    }
   },
   async 'button goes away and comes back'(open) {
     const p = await open('/direct');
@@ -222,7 +231,6 @@ const tests = {
       <ytd-app><div id="movie_player" class="html5-video-player">${video(`src="${base}/media/clip.mp4"`)}<a class="ytp-title-link" href="https://www.youtube.com/watch?v=aqz-KE-bpKQ">t</a></div>
       <a href="/watch?v=OTHERvideo1">next</a></ytd-app>`);
     await openMenu(p);
-    await find(p, 'row', 'Best quality');
     await find(p, 'row', '1080p60');
     assert.deepEqual(await rows(p), ['1080p60 MP4 · H.264 + AAC 19.7 MB', '720p MP4 · H.264 + AAC 13.5 MB', '360p MP4 · H.264 + AAC 7.4 MB', 'M4A 1.2 MB', 'MP3 ≈ 143 KB', '1 more encoding…']);
     await shot(p, 'menu-youtube');
@@ -260,6 +268,21 @@ const tests = {
     await openMenu(p);
     await click(p, await find(p, 'row', 'MP3'));
     await arrived('Video of the page.mp3');
+  },
+  async 'click in the moment the list arrives'() {
+    const p = await context.newPage();
+    await p.goto(`chrome-extension://${ID}/popup.html`);
+    const picks = (waited, pause) => p.evaluate(async ([waited, pause]) => {
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), picked = [], sleep = ms => new Promise(r => setTimeout(r, ms));
+      menu.close();
+      menu.port = { postMessage: message => picked.push(message.pick), disconnect() {} };
+      await sleep(waited);
+      menu.list([{ title: 'Video', rows: [{ label: '1080p' }] }]);
+      await sleep(pause);
+      menu.element.querySelector('.row').dispatchEvent(new MouseEvent('click', { detail: 1 }));
+      return picked;
+    }, [waited, pause]);
+    assert.deepEqual(await Promise.all([picks(350, 0), picks(350, 450), picks(0, 0)]), [[], [[0, 0]], [[0, 0]]]);
   },
   async 'stream of a site yt-dlp is stuck on'(open) {
     const p = await open('https://www.reddit.com/r/x/comments/broken/', video());

@@ -22,17 +22,17 @@ public enum Filename {
         return stem.trimmingCharacters(in: .whitespaces) + keep
     }
 
+    /// `get.php` is the program that hands a file out, not the file.
+    private static let programs: Set<String> = ["php", "asp", "aspx", "ashx", "jsp", "cgi", "do", "action"]
+
     /// Picks a name the way a browser does: `Content-Disposition`, then the URL, then a default,
     /// adding an extension from the MIME type when there is none.
     public static func suggested(disposition: String?, url: URL, mimeType: String?) -> String {
-        var name = disposition.flatMap(fromDisposition)
-        if name == nil {
-            let last = url.lastPathComponent
-            if last != "/" && !last.isEmpty { name = last.removingPercentEncoding ?? last }
-        }
-        var result = sanitize(name ?? "download")
-        if (result as NSString).pathExtension.isEmpty, let ext = fileExtension(forMIME: mimeType) { result += "." + ext }
-        return result
+        let given = disposition.flatMap(fromDisposition), last = url.lastPathComponent
+        let result = sanitize(given ?? (last == "/" || last.isEmpty ? "download" : last.removingPercentEncoding ?? last))
+        let current = (result as NSString).pathExtension
+        guard current.isEmpty || given == nil && programs.contains(current.lowercased()), let ext = fileExtension(forMIME: mimeType) else { return result }
+        return (current.isEmpty ? result : (result as NSString).deletingPathExtension) + "." + ext
     }
 
     /// RFC 6266 / 5987, including the common malformed variants.

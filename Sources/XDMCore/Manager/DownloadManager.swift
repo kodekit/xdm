@@ -49,6 +49,18 @@ public actor DownloadManager {
         }
         items = list
         latest.with { $0 = Snapshot(items: list) }
+        if store == Paths.store { Task.detached(priority: .utility) { [list] in Self.removeStrays(besides: list) } }
+    }
+
+    /// Partial files of downloads that are not on the list, left behind by a crash. The command line keeps its own here
+    /// as well, so only what has not been touched for a week goes.
+    private static func removeStrays(besides list: [Item]) {
+        let files = FileManager.default, known = Set(list.map(\.id.uuidString))
+        for name in (try? files.contentsOfDirectory(atPath: Paths.parts.path)) ?? [] where !known.contains(name) {
+            let folder = Paths.parts.appendingPathComponent(name)
+            guard let touched = (try? files.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date, touched < Date().addingTimeInterval(-7 * 86_400) else { continue }
+            try? files.removeItem(at: folder)
+        }
     }
 
     public nonisolated var snapshot: Snapshot { latest.current }
@@ -145,6 +157,7 @@ public actor DownloadManager {
         let tasks = running.compactMap(\.value.task)
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
+        await prober.stop()
         pendingSave?.cancel()
         save()
     }

@@ -134,6 +134,22 @@ final class ManagerTests: XCTestCase {
         XCTAssertTrue(manager.snapshot.activities.isEmpty)
     }
 
+    func testStrayPartsAreCleared() async throws {
+        let known = item("/a"), files = FileManager.default
+        await manager.add(known, start: false)
+        await manager.shutDown()
+        for (name, days) in [(known.id.uuidString, 30.0), ("old", 8), ("new", 1)] {
+            let folder = Paths.parts.appendingPathComponent(name)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathComponent("part"))
+            try files.setAttributes([.modificationDate: Date().addingTimeInterval(-days * 86_400)], ofItemAtPath: folder.path)
+        }
+        manager = newManager()
+        while leftovers().contains("old") { try await Task.sleep(nanoseconds: 20_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(Set(leftovers()), [known.id.uuidString, "new"])
+    }
+
     func testFailuresExplainThemselves() async throws {
         server.route("/login") { $1.send(200, "text/html", "<html>Please sign in</html>") }
         await manager.add(item("/login"))
@@ -273,6 +289,26 @@ final class ManagerTests: XCTestCase {
         guard case .media(let info) = try await manager.look(server.url("/watch"), ytdlpOptions: "--video-password 'open sesame'") else { return XCTFail("a video") }
         XCTAssertEqual(info.title, "Locked")
         XCTAssertTrue(fake.calls.last!.contains("--video-password open sesame --simulate -- "), "nothing may be downloaded while looking")
+    }
+
+    /// Looking a page up can take a minute. Pausing, removing and quitting must not wait for that.
+    func testNobodyWaitsForALookup() async throws {
+        fake.answer("echo $$ >> \"$D/running\"; exec sleep 8")
+        func add(_ name: String) async throws -> UUID {
+            let before = fake.calls.count, id = await manager.add(Item(url: URL(string: "https://www.youtube.com/watch?v=" + name)!, source: .media(Want()), folder: downloads))
+            while fake.running.count <= before { try await Task.sleep(nanoseconds: 20_000_000) }
+            return id
+        }
+        let one = try await add("one"), two = try await add("two"), start = Date()
+        await manager.pause([one])
+        await manager.remove([one, two])
+        XCTAssertEqual(manager.snapshot.items, [])
+        _ = try await add("three")
+        await manager.shutDown()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+        XCTAssertEqual(manager.snapshot.items.map(\.state), [.paused])
+        for process in fake.running { while kill(process, 0) == 0 { try await Task.sleep(nanoseconds: 20_000_000) } }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "yt-dlp has to end as well")
     }
 
     func testChoiceForLinksNobodyLookedAt() async throws {

@@ -64,6 +64,7 @@ globalThis.XDMMenu = (() => {
       // After half a minute of silence Chrome stops the background script, which knows what the rows stand for.
       this.pulse = setInterval(() => port.postMessage({ type: 'stay' }), 20_000);
       this.isDone = false;
+      this.asked = performance.now();
       this.port.postMessage({ type: 'look', ...this.query });
       const waiting = make('div', 'note', make('span', 'spin'), 'Looking for qualities…');
       waiting.setAttribute('role', 'status');
@@ -85,7 +86,8 @@ globalThis.XDMMenu = (() => {
       button.setAttribute('role', 'menuitem');
       button.title = detail;
       button.dataset.pick = JSON.stringify(pick);
-      button.addEventListener('click', () => {
+      button.addEventListener('click', event => {
+        if (event.detail && event.timeStamp - this.replaced < 400) return; // meant for the row that was here before
         if (!this.port) return this.look(); // the list is no longer valid
         button.disabled = true;
         button.lastChild.textContent = '…';
@@ -109,6 +111,8 @@ globalThis.XDMMenu = (() => {
 
     list(sources) {
       this.isDone = true;
+      // The rows shown while waiting go away now, perhaps in the very moment someone clicks one of them.
+      if (this.query.link && performance.now() - this.asked > 300) this.replaced = performance.now();
       const parts = [];
       sources.forEach(({ title, rows, isLive, isFile }, s) => {
         const heading = make('div', 'title', title ?? 'Video');

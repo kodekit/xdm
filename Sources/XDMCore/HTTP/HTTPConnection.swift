@@ -16,7 +16,7 @@ public struct HTTPContext: Codable, Equatable, Sendable {
     }
 
     public static let defaultUserAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
 
     func request(for url: URL, range: Range<Int64>? = nil, openEnded: Bool = false) -> URLRequest {
         var target = url, authorization: String?
@@ -64,6 +64,8 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private let limiter: RateLimiter?
     private let patience: TimeInterval
     private var session: URLSession!
+    /// Separate from the owner's, because a speed limit keeps it waiting.
+    private let arrivals: DispatchQueue
     private var task: URLSessionDataTask?
     private var handler: Handler?
     private(set) var jar: CookieJar
@@ -76,6 +78,7 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         self.limiter = limiter
         self.jar = jar
         self.patience = patience
+        arrivals = DispatchQueue(label: "xdm.arrivals", qos: queue.qos)
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -84,11 +87,10 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpMaximumConnectionsPerHost = 1
-        let arrivals = OperationQueue()
-        arrivals.maxConcurrentOperationCount = 1
-        // Separate from the owner's, because a speed limit keeps it waiting.
-        arrivals.underlyingQueue = DispatchQueue(label: "xdm.arrivals", qos: queue.qos)
-        session = URLSession(configuration: config, delegate: self, delegateQueue: arrivals)
+        let delegateQueue = OperationQueue()
+        delegateQueue.maxConcurrentOperationCount = 1
+        delegateQueue.underlyingQueue = arrivals
+        session = URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
     }
 
     func start(_ request: URLRequest, handler: Handler) {
@@ -168,16 +170,24 @@ final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        queue.sync {
-            guard dataTask === task, let handler else { return }
-            lastSign = .now()
-            handler.data(data)
-            limiter?.note(data.count)
-        }
-        // URLSession reads on once this returns. Nothing else holds a connection back: a suspended task goes on
-        // receiving at full speed. The steps are short so that a new limit, or the end of the task, is noticed soon.
-        while let pause = limiter?.pause, pause > 0, queue.sync(execute: { lastSign = .now(); return dataTask === task }) {
-            Thread.sleep(forTimeInterval: min(pause, 0.2))
+        var rest = data
+        while !rest.isEmpty {
+            // A Mac hands over up to 4 MB at once. Under a limit they are passed on bit by bit, so that progress is steady.
+            let limit = limiter?.bytesPerSecond ?? 0, piece = limit > 0 ? rest.prefix(Int(max(16 << 10, limit / 4))) : rest
+            rest = rest.dropFirst(piece.count)
+            let goesOn = queue.sync { () -> Bool in
+                guard dataTask === task, let handler else { return false }
+                lastSign = .now()
+                handler.data(piece)
+                limiter?.note(piece.count)
+                return dataTask === task
+            }
+            guard goesOn else { return }
+            // URLSession reads on once this returns. Nothing else holds a connection back: a suspended task goes on
+            // receiving at full speed. The steps are short so that a new limit, or the end of the task, is noticed soon.
+            while let pause = limiter?.pause, pause > 0, queue.sync(execute: { lastSign = .now(); return dataTask === task }) {
+                Thread.sleep(forTimeInterval: min(pause, 0.2))
+            }
         }
     }
 

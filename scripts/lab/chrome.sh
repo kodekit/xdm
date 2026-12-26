@@ -21,7 +21,7 @@ s=$(now); T 20 open "$A"; sleep 2; echo "XDM: $(pgrep -lx XDM), open took $(sinc
 echo "the page for extensions, opened from outside the way the app does it:"; T 15 open -a "/Applications/$C.app" "chrome://extensions/"; sleep 2; shot extensions
 do_ click 1675 155; sleep 1.5; shot developer
 T 8 open -R "$H/Chrome Extension"; sleep 2; T 8 osascript -e 'tell application "Finder" to set bounds of front window to {20, 60, 600, 560}'; sleep 1; shot before
-do_ drag 271 158 1150 560; sleep 2.5; shot dragged
+T 40 out/hand drag 271 158 1150 560 || do_ drop 1150 560; sleep 2.5; shot dragged
 if at "$C" "XDM Download Button"; then echo "INSTALLED by dragging the folder"; else
   type() { T 8 osascript -e "tell application \"System Events\" to $1" 2>&1; }
   at "$C" "Load unpacked" || place="708 211"; do_ click $place; sleep 2; shot choose
@@ -33,6 +33,14 @@ at "$C" "Download" || place="1227 181"; do_ click $place; sleep 1.5; shot list; 
 do_ click 733 574; sleep 4; shot archive
 ls -l ~/Downloads | tail -n +2; cmp ~/Downloads/A\ holiday\ film.mp4 Tests/XDMCoreTests/Fixtures/media/clip.mp4 && echo "the video is right"
 [ "$(shasum -a 256 ~/Downloads/big.zip | cut -c1-64)" = "$(cat out/big.sum)" ] && echo "the archive is right"; grep -c "GET /big.zip bytes" out/$S-page.log; cut -c1-90 out/$S-page.log | sort | uniq -c | sort -rn | head -12
+echo "== the notification"; shot asked; do_ press NotificationCenter Allow; sleep 1.5; "$A/Contents/Helpers/xdm" add "http://127.0.0.1:8099/clip.mp4"; sleep 2.5; shot notification
+do_ click 1708 15; sleep 0.8; shot menubar; T 8 osascript -e 'tell application "System Events" to key code 53'
+echo "== opening at login"; T 15 open "$A"; sleep 1; ui 'keystroke "," using command down'; sleep 1.2; T 12 out/hand read XDM "Open XDM in the menu bar"; place=$(T 12 out/hand where XDM "Open XDM in the menu bar"); do_ click $place; sleep 2; shot login
+T 12 out/hand read XDM "Open XDM in the menu bar"; T 15 sudo -n sfltool dumpbtm 2>/dev/null | grep -iE "Name: .*xdm|Identifier: .*xdm|URL: .*xdm|Disposition" | grep -iA3 xdm | head -8; do_ click $place; sleep 1; T 12 out/hand read XDM "Open XDM in the menu bar"
+echo "== a setting that was just typed counts"; saved() { python3 -I -c 'import json,sys; print("   saved limit:", json.load(open(sys.argv[1])).get("speedLimit"))' "$H/settings.json"; }
+ui 'click button "Downloads" of toolbar 1 of window 1' | cut -c1-80; sleep 1; do_ press XDM "Limit to"; sleep 0.5; saved
+place=$(T 12 out/hand where XDM "Megabytes per second"); do_ click $place; ui 'keystroke "a" using command down'; ui 'keystroke "7"'; sleep 0.4; shot typed; ui 'keystroke "w" using command down'; sleep 1; echo "after closing the window:"; saved
+ui 'keystroke "," using command down'; sleep 1; do_ click $place; ui 'keystroke "a" using command down'; ui 'keystroke "9"'; sleep 0.4; ui 'keystroke "q" using command down'; sleep 2.5; echo "after quitting:"; saved; pgrep -lx XDM && shot not-gone || echo "   XDM is gone"
 kill $SERVER; kill $B; sleep 3; ls -d "$HOME/Library/Application Support/Google/Chrome/"*/Preferences; python3 -I - "$HOME/Library/Application Support/Google/Chrome/Default" <<'P'
 import json, sys, os
 for f in ('Preferences', 'Secure Preferences'):

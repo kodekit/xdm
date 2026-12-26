@@ -51,7 +51,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem("Settings…", showSettings))
-        menu.addItem(NSMenuItem(title: "Quit XDM", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        menu.addItem(NSMenuItem("Quit XDM") { NSApp.terminate(nil) }) // for `terminate` itself macOS would draw a symbol, here alone
     }
 }
 

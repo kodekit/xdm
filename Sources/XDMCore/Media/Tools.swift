@@ -91,16 +91,21 @@ public actor YTDLPInstaller {
     }
 
     private func install(_ channel: Channel, isUpdate: Bool) async throws -> URL {
-        if let running { return try await running.value }
-        let task = Task {
+        let task = running ?? Task {
+            defer { running = nil; state.with { $0 = nil } }
             let lock = try await lock()
             defer { close(lock) }
             if !isUpdate, let installed { return executable(installed) } // another process was faster
             return try await fetch(channel)
         }
         running = task
-        defer { running = nil; state.with { $0 = nil } }
-        return try await task.value
+        return try await task.wait()
+    }
+
+    /// Gives an installation up and waits until nothing is left of it.
+    func stop() async {
+        running?.cancel()
+        _ = await running?.result
     }
 
     /// The app and the command line share the folder. Only one of them may change it at a time.

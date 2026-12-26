@@ -124,12 +124,12 @@ public final class StreamDownload: @unchecked Sendable {
         let workers = min(connections, isLive ? max(3, pending.count) : pending.count)
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
-                for _ in 0..<workers {
+                for number in 0..<workers {
                     group.addTask { [self] in
                         var fetcher = HTTPFetcher(context: context, limiter: limiter)
-                        while let next = await work.next() {
+                        while let piece = try await nextPiece(for: number) {
                             try Task.checkCancellation()
-                            try await download(next, with: &fetcher)
+                            try await download(piece, with: &fetcher)
                         }
                     }
                 }
@@ -251,6 +251,14 @@ public final class StreamDownload: @unchecked Sendable {
     }
 
     // MARK: Pieces
+
+    private var allowedConnections: Int { limiter?.connections(atMost: connections) ?? connections }
+
+    /// What to fetch next; nil once there is nothing left. Under a low speed limit only the first few workers get anything.
+    private func nextPiece(for worker: Int) async throws -> Int? {
+        while worker >= allowedConnections, !work.isOver { try await Task.sleep(nanoseconds: 300_000_000) }
+        return await work.next()
+    }
 
     private func download(_ index: Int, with fetcher: inout HTTPFetcher) async throws {
         let (piece, map) = state.with { s in (s.pieces[index], s.pieces[index].map) }
@@ -548,12 +556,12 @@ public final class StreamDownload: @unchecked Sendable {
     // MARK: Progress
 
     private func refresh() {
-        let waiting = work.waiting
+        let waiting = work.waiting, allowed = allowedConnections
         state.with { s in
             s.progress.pieces = s.pieces.count
             s.progress.finishedPieces = s.done.count
             s.progress.seconds = s.doneSeconds
-            s.progress.connections = max(0, min(connections, s.pieces.count - s.done.count - s.missing.count) - waiting)
+            s.progress.connections = max(0, min(allowed, s.pieces.count - s.done.count - s.missing.count) - waiting)
             guard !s.progress.isLive, !s.pieces.isEmpty else { return }
             let whole = s.pieces.reduce(0) { $0 + $1.duration }
             let share = whole > 0 ? min(1, s.doneSeconds / whole) : Double(s.done.count) / Double(s.pieces.count)
@@ -604,6 +612,7 @@ final class WorkQueue: @unchecked Sendable {
     private let state = Locked(State())
 
     var waiting: Int { state.with { $0.waiters.count } }
+    var isOver: Bool { state.with { $0.isClosed && $0.position == $0.items.count } }
 
     func add(_ items: [Int]) {
         let ready: [(CheckedContinuation<Int?, Never>, Int)] = state.with { s in
@@ -639,21 +648,6 @@ final class WorkQueue: @unchecked Sendable {
             return s.waiters
         }
         waiters.forEach { $0.resume(returning: nil) }
-    }
-}
-
-/// Loads each value once, however many callers ask for it at the same time.
-actor Shared<Key: Hashable & Sendable, Value: Sendable> {
-    private var tasks: [Key: Task<Value, Error>] = [:]
-
-    func value(for key: Key, load: @escaping @Sendable () async throws -> Value) async throws -> Value {
-        if let task = tasks[key] { return try await task.value }
-        let task = Task { try await load() }
-        tasks[key] = task
-        do { return try await task.value } catch {
-            tasks[key] = nil // let the next caller try again
-            throw error
-        }
     }
 }
 

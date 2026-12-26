@@ -8,7 +8,11 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a restart.
 - **Ordinary downloads** move from the browser to XDM by themselves.
 
+![The button on a video, with its qualities](docs/images/button.jpg)
+
 ![The list of downloads](docs/images/list.png)
+
+<sub>Film in the pictures: <a href="https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye">Spring</a> by Blender Studio, CC BY.</sub>
 
 ## Install
 
@@ -61,6 +65,8 @@ Every option of yt-dlp can be used: for one download under *Options for yt-dlp* 
 /Applications/XDM.app/Contents/Helpers/xdm get "https://www.youtube.com/watch?v=…" --quality 1080
 ```
 
+Control-C stops a download and clears it away. A live recording ends there and is kept.
+
 ## What it does not do
 
 - Copy-protected streams (Netflix, Spotify, Disney+ and so on). They are recognised and refused.
@@ -93,6 +99,9 @@ scripts/test.sh
 ```bash
 scripts/test-browser.sh
 ```
+
+The workflow *macOS Tahoe (Intel)* builds and tests everything on GitHub's Intel Macs. It only runs when you start it under
+*Actions*, because GitHub charges for minutes on a Mac.
 
 ## Licences
 

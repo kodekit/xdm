@@ -358,6 +358,18 @@ final class StreamDownloadTests: XCTestCase {
         XCTAssertGreaterThan(elapsed, 1.2, "3 MB at 1.5 MB/s")
         XCTAssertLessThan(elapsed, 4)
     }
+
+    func testLowSpeedLimitMeansFewConnections() async throws {
+        server.file("/p", sampleData(50_000), .init(rate: 500_000)) // a tenth of a second each
+        server.route("/m.m3u8") { [self] in $1.send(200, "x", playlist(Array(repeating: "p", count: 40))) }
+        let limiter = RateLimiter(bytesPerSecond: 600_000), download = stream("/m.m3u8", limiter: limiter), task = Task { try await download.run() }
+        while download.progress.finishedPieces < 8 { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(server.peakActive("/p"), 2)
+        XCTAssertEqual(download.progress.connections, 2)
+        limiter.bytesPerSecond = 0
+        _ = try await task.value
+        XCTAssertEqual(server.peakActive("/p"), 6, "without a limit the others join in")
+    }
 }
 
 extension Data {
