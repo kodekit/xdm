@@ -104,15 +104,17 @@ globalThis.XDMMenu = (() => {
     list(sources) {
       this.isDone = true;
       const parts = [];
-      sources.forEach(({ title, rows, isLive }, s) => {
-        if (parts.length) parts.push(make('div', 'line'));
+      sources.forEach(({ title, rows, isLive, isFile }, s) => {
         const heading = make('div', 'title', title ?? 'Video');
         heading.title = title ?? '';
         if (isLive) heading.prepend(make('span', 'live', '● Live'));
+        // Files of the same video in several sizes make one list.
+        const isMore = isFile && sources[s - 1]?.isFile && sources[s - 1].title === title;
+        if (!isMore) parts.push(...parts.length ? [make('div', 'line')] : [], heading);
         const buttons = rows.map((row, r) => ({ row, button: this.row(row, [s, r]) }));
         const pick = test => buttons.filter(({ row }) => test(row)).map(({ button }) => button);
         const main = pick(r => !r.isSound && !r.isMore), sound = pick(r => r.isSound), more = pick(r => r.isMore);
-        parts.push(heading, ...main);
+        parts.push(...main);
         if (sound.length) parts.push(...main.length ? [make('div', 'line')] : [], ...sound);
         if (more.length) {
           const open = this.action(`${more.length} more ${more.length === 1 ? 'encoding' : 'encodings'}…`, () => { open.replaceWith(...more); this.onResize(); });

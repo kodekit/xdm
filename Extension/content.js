@@ -56,13 +56,24 @@
 
   const mainVideo = () => [...document.querySelectorAll('video')].filter(isMedia).sort((a, b) => a.paused - b.paused || area(b) - area(a))[0] ?? null;
 
+  /** Players write the quality of a file into one of several attributes, since there is no official one. */
+  function heightOf(source) {
+    const names = ['data-height', 'size', 'res', 'label', 'title', 'data-quality', 'data-res'];
+    for (const text of names.map(name => source.getAttribute(name))) {
+      const height = /(?<!\d)(\d{3,4})(?:p|$)/i.exec(text?.trim() ?? '')?.[1];
+      if (height) return Number(height);
+    }
+    return null;
+  }
+
   function describe(v) {
     const link = XDMSites.link(v, location.href);
     if (!v) return { link: null, hasVideo: false, addresses: [] };
-    const addresses = [v.currentSrc, ...[...v.querySelectorAll('source')].map(s => s.src)].filter(a => /^https?:/.test(a));
+    const height = Math.min(v.videoWidth, v.videoHeight) || null, addresses = new Map([[v.currentSrc, height]]);
+    for (const source of v.querySelectorAll('source')) if (!addresses.has(source.src)) addresses.set(source.src, heightOf(source));
     return {
-      link, hasVideo: true, addresses: [...new Set(addresses)], isProtected: !!v.mediaKeys,
-      duration: Number.isFinite(v.duration) ? v.duration : null, height: Math.min(v.videoWidth, v.videoHeight) || null,
+      link, hasVideo: true, addresses: [...addresses].filter(([url]) => /^https?:/.test(url)).map(([url, height]) => ({ url, height })), isProtected: !!v.mediaKeys,
+      duration: Number.isFinite(v.duration) ? v.duration : null, height,
     };
   }
 

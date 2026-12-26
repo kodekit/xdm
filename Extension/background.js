@@ -41,7 +41,7 @@ async function look(query, sender, menu, send) {
   }
   if (!found.length) throw looked[0].error;
   menu.sources = found;
-  send({ type: 'found', sources: found.map(source => describe(source, query)) });
+  send({ type: 'found', sources: found.map(describe) });
 }
 
 async function candidatesFor(query, tab, frame, document) {
@@ -54,15 +54,15 @@ async function candidatesFor(query, tab, frame, document) {
 
   const all = await streamsIn(tab.id), own = all.filter(s => s.document === document || !s.document);
   const streams = query.all || !own.length ? all : own;
-  const direct = (query.addresses ?? []).slice(0, 6).map(url => all.find(s => s.url === url) ?? { url, kind: 'file' });
+  const direct = (query.addresses ?? []).slice(0, 12).map(({ url, height }) => ({ kind: 'file', ...all.find(s => s.url === url), url, height })).sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
   const lists = streams.filter(s => s.kind !== 'file').slice(0, query.all ? 8 : 5);
   // A video with an address of its own is that file. Otherwise the page feeds it from one of its streams.
-  const chosen = query.all ? [...new Set([...direct, ...lists, ...streams])].slice(0, 12)
+  const chosen = query.all ? [...new Map([...direct, ...lists, ...streams].map(s => [s.url, s])).values()].slice(0, 12)
     : direct.length ? direct : lists.length ? lists : streams.slice(0, 3);
   if (!chosen.length) return query.all && !query.hasVideo ? [] : [await ofPage(frame)];
   // What the page sent is best. It is not always known, for example if the page itself found the playlist somewhere.
   const sent = async s => s.headers ? { headers: s.headers } : { headers: headersFor(frame), cookies: await cookiesFrom(frame, s.url) };
-  return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
+  return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, height: s.height, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 
 async function inspect(candidate, tab) {
@@ -93,10 +93,10 @@ const pageTitle = tab => (tab.title ?? '').replace(/^\(\d+\+?\)\s*/, '').trim() 
 
 // Describing
 
-function describe({ reply, request }, query) {
+function describe({ reply, request, height }) {
   if (reply.file) {
     const kind = reply.file.name.split('.').pop().toUpperCase();
-    return { title: request.title ?? reply.file.name, rows: [{ label: query.height ? `${query.height}p` : kind, detail: kind, size: bytes(reply.file.bytes) }] };
+    return { title: request.title ?? reply.file.name, isFile: true, rows: [{ label: height ? `${height}p` : kind, detail: height ? kind : '', size: bytes(reply.file.bytes) }] };
   }
   const { title, qualities, entries, isLive } = reply.media;
   if (entries.length) {

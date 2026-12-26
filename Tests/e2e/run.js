@@ -37,6 +37,7 @@ const routes = {
   '/foreign': () => page('Foreign', video(), `${fromMemory} fetch(location.origin.replace('127.0.0.1', 'localhost') + '/api/foreign').then(r => r.text());`),
   '/built': () => page('Built', video(), `${fromMemory} URL.createObjectURL(new Blob([${JSON.stringify(master('/media/fmp4/'))}]));`),
   '/direct': () => page('Direct', video('src="/media/clip.mp4" controls')),
+  '/sizes': () => page('Sizes', video().replace('></video>', '><source src="/media/clip.webm" label="480p"><source src="/media/clip.mp4" size="720"><source src="/media/video.mp4" title="Full HD 1080p"></video>')),
   '/strict': () => page('Strict', video('src="/media/clip.mp4"')),
   '/frame': () => page('Frame', '<iframe src="/direct" width="700" height="420" style="border:0"></iframe>'),
   '/nothing': () => page('Nothing', '<p>Text</p>'),
@@ -74,7 +75,7 @@ const server = http.createServer((req, res) => {
     return send(big, 'application/zip', { 'Content-Disposition': 'attachment; filename="once.zip"' });
   }
   const file = path.join(media, path.normalize(pathname).replace('/media/', '/'));
-  const type = { '.mp4': 'video/mp4', '.m4a': 'audio/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.m4s': 'video/iso.segment', '.ts': 'video/mp2t' }[path.extname(file)];
+  const type = { '.mp4': 'video/mp4', '.webm': 'video/webm', '.m4a': 'audio/mp4', '.m3u8': 'application/vnd.apple.mpegurl', '.m4s': 'video/iso.segment', '.ts': 'video/mp2t' }[path.extname(file)];
   if (type && fs.existsSync(file)) return send(fs.readFileSync(file), type);
   res.writeHead(404);
   res.end();
@@ -169,6 +170,17 @@ const tests = {
     await find(p, 'row', 'Added to XDM');
     const file = await arrived('Direct.mp4');
     assert.deepEqual(fs.readFileSync(file), fs.readFileSync(path.join(media, 'clip.mp4')));
+  },
+  async 'one video in several files'(open) {
+    const p = await open('/sizes');
+    await openMenu(p);
+    await find(p, 'row', '1080p');
+    const list = await rows(p), titles = (await inspect(p)).filter(e => e.class === 'title');
+    assert.deepEqual(list.map(r => r.replace(/ [\d.]+ KB/, '')), ['1080p MP4', '720p MP4', '90p WEBM', 'Search the page with yt-dlp']); // the one that plays is measured
+    assert.equal(titles.length, 1);
+    await shot(p, 'menu-files');
+    await click(p, await find(p, 'row', '720p'));
+    assert.deepEqual(fs.readFileSync(await arrived('Sizes.mp4')), fs.readFileSync(path.join(media, 'clip.mp4')));
   },
   async 'page with strict security rules'(open) {
     const p = await open('/strict');
