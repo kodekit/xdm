@@ -264,11 +264,39 @@ const tests = {
     assert.match(log, /Audio: aac/);
   },
   async 'choosing before the list is there'(open) {
+    // The background script was asleep and is still busy with its first step, asking for the cookies.
+    await background.evaluate(() => {
+      const { getAll } = chrome.cookies;
+      chrome.cookies.getAll = async query => { chrome.cookies.getAll = getAll; await new Promise(go => { globalThis.wakeUp = go; }); return getAll.call(chrome.cookies, query); };
+    });
     const p = await open('https://www.youtube.com/watch?v=QUICKvideo1', video(`src="${base}/media/clip.mp4"`));
     await openMenu(p);
     await click(p, await find(p, 'row', 'MP3'));
+    await sleep(300);
+    assert.deepEqual(await rows(p), ['Best quality', 'Audio MP3 …'], 'the choice waits');
+    await background.evaluate(() => wakeUp());
+    await find(p, 'row', 'Added to XDM');
     fs.writeFileSync(path.join(work, 'chosen'), ''); // the list comes only now, however slow this computer is
     await arrived('Video of the page.mp3');
+  },
+  async 'a choice stays visible when the list arrives'() {
+    const p = await context.newPage();
+    await p.goto(`chrome-extension://${ID}/popup.html`);
+    assert.deepEqual(await p.evaluate(() => {
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), seen = [];
+      const look = () => seen.push([...menu.element.querySelectorAll('.title, .row, .note')].map(e => e.textContent + (e.disabled ? ' (off)' : '')).join(' | '));
+      menu.close();
+      menu.port = { postMessage() {}, disconnect() {} };
+      menu.element.querySelectorAll('.row')[1].click();
+      menu.receive({ type: 'found', sources: [{ title: 'Video', rows: [{ label: '1080p' }] }] });
+      look();
+      menu.receive({ type: 'added', pick: 'mp3' });
+      look();
+      menu.receive({ type: 'error', pick: 'mp3', message: 'No.' });
+      menu.receive({ type: 'found', sources: [{ title: 'Video', rows: [{ label: '1080p' }] }] });
+      look();
+      return seen;
+    }), ['AudioMP3… (off) | Video | 1080p', '✓ Added to XDMMP3 (off) | Video | 1080p', 'No. | Video | 1080p']);
   },
   async 'click in the moment the list arrives'() {
     const p = await context.newPage();

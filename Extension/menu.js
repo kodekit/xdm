@@ -113,7 +113,7 @@ globalThis.XDMMenu = (() => {
       this.isDone = true;
       // The rows shown while waiting go away now, perhaps in the very moment someone clicks one of them.
       if (this.query.link && performance.now() - this.asked > 300) this.replaced = performance.now();
-      const parts = [];
+      const parts = [...this.element.querySelectorAll('.row:disabled, .error')]; // what was chosen while waiting stays, with the answer
       sources.forEach(({ title, rows, isLive, isFile }, s) => {
         const heading = make('div', 'title', title ?? 'Video');
         heading.title = title ?? '';

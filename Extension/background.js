@@ -12,7 +12,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'menu') return;
-  const menu = { sources: [], first: null };
+  const menu = { sources: [], meant: null };
   const send = message => { try { port.postMessage(message); } catch {} };
   port.onMessage.addListener(async message => {
     try {
@@ -25,14 +25,8 @@ chrome.runtime.onConnect.addListener(port => {
 // Looking up
 
 async function look(query, sender, menu, send) {
-  // Only our own popup may name a tab; a page is always asked about itself.
-  const isPopup = sender.url.startsWith(chrome.runtime.getURL('')), tab = isPopup ? await chrome.tabs.get(query.tab) : sender.tab;
-  // A frame without an address of its own, such as `about:srcdoc`, belongs to the page around it.
-  const frame = !isPopup && /^https?:/.test(sender.url) ? sender.url : tab.url;
+  const { tab, frame, candidates } = await (menu.meant = videosMeant(query, sender));
   const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id).catch(error => ({ ...c, error }))));
-  const candidates = await candidatesFor(query, tab, frame, sender.documentId);
-  if (!candidates.length) throw Object.assign(new Error('No video was found on this page.'), { kind: 'none' });
-  menu.first = candidates[0];
   const looked = await inspectAll(candidates);
   let found = arrange(looked.filter(c => c.reply), query);
   if (!found.length && query.link && query.duration && !['drm', 'missing', 'unavailable', 'closed'].includes(looked[0].error.kind)) {
@@ -43,6 +37,16 @@ async function look(query, sender, menu, send) {
   if (!found.length) throw looked[0].error;
   menu.sources = found;
   send({ type: 'found', sources: found.map(describe) });
+}
+
+async function videosMeant(query, sender) {
+  // Only our own popup may name a tab; a page is always asked about itself.
+  const isPopup = sender.url.startsWith(chrome.runtime.getURL('')), tab = isPopup ? await chrome.tabs.get(query.tab) : sender.tab;
+  // A frame without an address of its own, such as `about:srcdoc`, belongs to the page around it.
+  const frame = !isPopup && /^https?:/.test(sender.url) ? sender.url : tab.url;
+  const candidates = await candidatesFor(query, tab, frame, sender.documentId);
+  if (!candidates.length) throw Object.assign(new Error('No video was found on this page.'), { kind: 'none' });
+  return { tab, frame, candidates };
 }
 
 async function candidatesFor(query, tab, frame, document) {
@@ -131,8 +135,8 @@ function clock(seconds) {
 /** `choice` is `[source, row]`, or a kind of file if the list was not there yet. */
 async function pick({ pick: choice }, menu) {
   if (typeof choice === 'string') {
-    if (!menu.first) throw new Error('Please wait a moment and try again.');
-    return ask('add', { ...menu.first.request, want: { kind: choice === 'mp3' ? 'mp3' : 'video' } });
+    const { candidates } = await menu.meant; // a quick click comes before this is known
+    return ask('add', { ...candidates[0].request, want: { kind: choice === 'mp3' ? 'mp3' : 'video' } });
   }
   const { request, reply } = menu.sources[choice[0]], row = choice[1], media = reply.media;
   if (reply.file) {

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "XDM Download Button",
   "short_name": "XDM",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Puts a download button with quality choices on videos and hands downloads to the XDM app.",
   "minimum_chrome_version": "123",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAur9aEJiAMsa8enTic1XUxIDg2IoBKIMYuFzJPy/V/kKHcq9XrgZ/+ZX8b7sRHH7BMrXvuX64693kdp6VvZIpuwNX3ei45A1HlA6SQ3Dyo/M8Ih2sm3sdxtiMCSALNqRWtNRKiZmW0BrSgoZxLqPLjAaC4Tn5hzkVo035ZxSOtKxHAfS5Dvekp5Rwt2uREUM6gY1oxstoT4fh7qlsi46BvJ0dmLLFTvRbdYnBy6qkWR4+I3+wF01qpbGx5GKMIhrt+r5eK8VO0jDanVC6eIjOGRUMY7wnhh26WXzG0Znh6YnqAWAUNI6r9TWDVqP93gSdydYv/KwLPhPVPZsfD8zi4QIDAQAB",
