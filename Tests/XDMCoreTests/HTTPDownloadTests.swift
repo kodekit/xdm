@@ -417,9 +417,7 @@ final class HTTPDownloadTests: XCTestCase {
         try await Task.sleep(nanoseconds: 2_000_000_000)
         XCTAssertGreaterThan(download.progress.received, 4_000_000)
         XCTAssertLessThan(download.progress.received, 20_000_000)
-        #if canImport(Darwin) // Linux Foundation reads on and keeps in memory what the delegate has not taken yet
         XCTAssertLessThan(server.sent("/f"), 40_000_000, "the system itself holds some megabytes")
-        #endif
         let start = Date()
         task.cancel()
         _ = try? await task.value

@@ -10,7 +10,8 @@ var products: [Product] = [
 ]
 
 var targets: [Target] = [
-    .target(name: "XDMCore"),
+    .systemLibrary(name: "CCurl", providers: [.apt(["libcurl4-openssl-dev"])]),
+    .target(name: "XDMCore", dependencies: ["CCurl"]),
     .executableTarget(name: "xdm-cli", dependencies: ["XDMCore"]),
     .executableTarget(name: "xdm-host"),
     .testTarget(name: "XDMCoreTests", dependencies: ["XDMCore"], resources: [.copy("Fixtures")]),

@@ -68,6 +68,7 @@ public final class HTTPDownload: @unchecked Sendable {
     private let limiter: RateLimiter?
     private let part: URL
     private let queue = DispatchQueue(label: "xdm.download", qos: .utility)
+    private let loop = CurlLoop()
 
     // Everything below is only touched on `queue`.
     private var continuation: CheckedContinuation<Info, Error>?
@@ -93,6 +94,7 @@ public final class HTTPDownload: @unchecked Sendable {
     private let saver = DispatchQueue(label: "xdm.download.save", qos: .utility)
     private var isSaving = false
 
+    private var lastPublication = Date.distantPast
     private let published = Locked(Progress())
     public var progress: Progress { published.current }
     /// Called once, as soon as the server has described the file.
@@ -201,6 +203,7 @@ public final class HTTPDownload: @unchecked Sendable {
         let progress = Progress(received: map?.received ?? streamed, total: map?.total, segments: map?.segments ?? [],
                                 connections: lanes.filter { $0.segment != nil && $0.hasWorked }.count)
         published.with { $0 = progress }
+        lastPublication = Date()
     }
 
     /// Throws everything away and starts over, for when the server's file is not the one we began with.
@@ -224,7 +227,7 @@ public final class HTTPDownload: @unchecked Sendable {
     // MARK: Scheduling
 
     private func addLane() {
-        let lane = Lane(HTTPConnection(queue: queue, limiter: limiter, jar: context.jar))
+        let lane = Lane(HTTPConnection(queue: queue, limiter: limiter, jar: context.jar, loop: loop))
         lanes.append(lane)
         assign(lane)
     }
@@ -387,7 +390,7 @@ public final class HTTPDownload: @unchecked Sendable {
             rangesUnsupported(lane)
             return false
         }
-        let length = response.isIdentityEncoded && response.expectedContentLength >= 0 ? response.expectedContentLength : nil
+        let length = response.isIdentityEncoded ? response.length : nil
         // Some servers answer 200 to a range covering the whole file but do support ranges. Worth a try:
         // every later response is checked before its data is used.
         let promised = usesRanges && length != nil && response.header("Accept-Ranges")?.lowercased() == "bytes"
@@ -415,7 +418,7 @@ public final class HTTPDownload: @unchecked Sendable {
     }
 
     private func describe(_ response: HTTPURLResponse, total: Int64?, resumable: Bool) -> Bool {
-        let mime = response.mimeType?.lowercased()
+        let mime = response.contentType
         if !options.allowsHTML, mime == "text/html" || mime == "application/xhtml+xml" {
             finish(.failure(IsWebPage()))
             return false
@@ -462,7 +465,7 @@ public final class HTTPDownload: @unchecked Sendable {
         if isStreaming {
             guard write(data, at: streamed) else { return }
             streamed += Int64(data.count)
-            publish()
+            if lastData.timeIntervalSince(lastPublication) > 0.1 { publish() }
             return
         }
         guard let start = lane.segment, let segment = map?[start] else { return lane.connection.cancel() }
@@ -470,7 +473,7 @@ public final class HTTPDownload: @unchecked Sendable {
         guard write(data.prefix(usable), at: segment.position) else { return }
         map?.advance(start, by: Int64(usable))
         if lastData.timeIntervalSince(lastSave) > 2 { save() }
-        publish()
+        if lastData.timeIntervalSince(lastPublication) > 0.1 { publish() }
 
         // Another connection may have taken over the tail of this range; stop at the new boundary.
         if let now = map?[start], now.isComplete {
@@ -597,7 +600,24 @@ public final class HTTPDownload: @unchecked Sendable {
             default: return XDMError(.http, "The server returned an error (HTTP \(status)).")
             }
         }
-        return XDMError(.network, "Network error: \(error.localizedDescription)")
+        return XDMError(.network, Self.text(for: error))
+    }
+
+    private static func text(for error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .notConnectedToInternet: return "There is no connection to the internet."
+        case .cannotFindHost, .dnsLookupFailed: return "The server was not found. Check the address and your connection to the internet."
+        case .cannotConnectToHost: return "The server does not accept connections."
+        case .timedOut: return "The server did not answer in time."
+        case .networkConnectionLost: return "The connection was lost."
+        case .httpTooManyRedirects: return "The address leads around in circles."
+        case .badServerResponse: return "The server sent something that makes no sense."
+        case .unsupportedURL, .badURL: return "This is not an address XDM can download from."
+        case .secureConnectionFailed: return "A secure connection to the server could not be made."
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            return "The server's certificate is not valid, so nobody can say who it really is."
+        default: return "Network error: \(error.localizedDescription)"
+        }
     }
 }
 

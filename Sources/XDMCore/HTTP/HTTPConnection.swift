@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CFNetwork)
+import CFNetwork
+#endif
 
 /// Everything needed to repeat a request the way the browser made it.
 public struct HTTPContext: Codable, Equatable, Sendable {
@@ -46,247 +49,166 @@ public struct HTTPContext: Codable, Equatable, Sendable {
     }
 }
 
-/// One TCP connection.
+/// What a connection tells its owner, on the owner's queue.
+struct HTTPHandler {
+    /// Return false to drop the response. Nothing else follows then.
+    var response: (HTTPURLResponse) -> Bool
+    /// The data is only valid during the call.
+    var data: (Data) -> Void
+    /// Not called after `cancel()`.
+    var finish: (Error?) -> Void
+}
+
+/// Moves the bytes of one request at a time and leaves redirects to its owner. Everything happens on the owner's queue.
+protocol HTTPTransport: AnyObject {
+    /// Replaces a request that is still running.
+    func start(_ request: URLRequest, handler: HTTPHandler)
+    func cancel()
+    func invalidate()
+}
+
+/// One connection of a download. It follows redirects, keeps every site's cookies apart and picks the way the data takes.
 ///
-/// Every instance owns a private URLSession on purpose. Requests that share a session are multiplexed
-/// over a single HTTP/2 connection, which would quietly turn "8 connections" into one; separate
-/// sessions never share. The owner's queue, given at init, guards everything here and runs the handlers.
-final class HTTPConnection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    struct Handler {
-        /// Return false to drop the response.
-        var response: (HTTPURLResponse) -> Bool
-        var data: (Data) -> Void
-        /// Not called after `cancel()`.
-        var finish: (Error?) -> Void
-    }
+/// The owner's queue, given at init, guards everything here and runs the handlers.
+final class HTTPConnection: @unchecked Sendable {
+    enum Road: Sendable { case curl, session }
 
     private let queue: DispatchQueue
     private let limiter: RateLimiter?
     private let patience: TimeInterval
-    private var session: URLSession!
-    /// Separate from the owner's, because a speed limit keeps it waiting.
-    private let arrivals: DispatchQueue
-    private var task: URLSessionDataTask?
-    private var handler: Handler?
+    private let loop: CurlLoop
+    private var transport: (road: Road, HTTPTransport)?
+    private var handler: HTTPHandler?
+    private var hops = 0
     private(set) var jar: CookieJar
-    private var lastSign = DispatchTime.now()
-    private var isWatching = false
 
     /// - Parameter patience: for how many seconds a server may be silent.
-    init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar(), patience: TimeInterval = 30) {
+    init(queue: DispatchQueue, limiter: RateLimiter?, jar: CookieJar = CookieJar(), patience: TimeInterval = 30, loop: CurlLoop = .shared) {
         self.queue = queue
         self.limiter = limiter
         self.jar = jar
         self.patience = patience
-        arrivals = DispatchQueue(label: "xdm.arrivals", qos: queue.qos)
-        super.init()
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.httpMaximumConnectionsPerHost = 1
-        let delegateQueue = OperationQueue()
-        delegateQueue.maxConcurrentOperationCount = 1
-        delegateQueue.underlyingQueue = arrivals
-        session = URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
+        self.loop = loop
     }
 
-    func start(_ request: URLRequest, handler: Handler) {
-        cancel()
+    func start(_ request: URLRequest, handler: HTTPHandler) {
         self.handler = handler
-        var request = request
-        request.timeoutInterval = 7 * 24 * 3600 // see watch()
-        task = session.dataTask(with: request)
-        lastSign = .now()
-        watch()
-        task?.resume()
-    }
-
-    /// Ends a request on which the server has gone silent. The clock of URLSession would not do: it also runs
-    /// while the speed limit holds the connection back.
-    private func watch() {
-        guard !isWatching else { return }
-        isWatching = true
-        queue.asyncAfter(deadline: lastSign + patience) { [weak self] in
-            guard let self else { return }
-            isWatching = false
-            guard task != nil else { return }
-            if .now() < lastSign + patience { return watch() }
-            let handler = handler
-            cancel()
-            handler?.finish(URLError(.timedOut))
-        }
+        hops = 0
+        send(request, by: request.url.map(Roads.road) ?? .curl)
     }
 
     func cancel() {
         handler = nil
-        task?.cancel()
-        task = nil
+        transport?.1.cancel()
     }
 
-    /// Must be called once the connection is no longer needed; a session keeps its delegate alive until then.
+    /// Must be called once the connection is no longer needed.
     func invalidate() {
-        cancel()
-        session.invalidateAndCancel()
+        handler = nil
+        transport?.1.invalidate()
+        transport = nil
     }
 
-    // MARK: URLSessionDataDelegate
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(queue.sync { follow(response, from: task.originalRequest, to: newRequest) })
-    }
-
-    private func follow(_ response: HTTPURLResponse, from original: URLRequest?, to newRequest: URLRequest) -> URLRequest? {
-        guard let original, let target = newRequest.url, ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }
-        lastSign = .now()
-        jar.absorb(response)
-        var next = newRequest
-        for (name, value) in original.allHTTPHeaderFields ?? [:] where name.lowercased() != "host" {
-            next.setValue(value, forHTTPHeaderField: name)
+    private func send(_ request: URLRequest, by road: Road) {
+        if transport?.road != road {
+            transport?.1.invalidate()
+            transport = (road, road == .curl ? CurlTransport(queue: queue, limiter: limiter, patience: patience, loop: loop)
+                : SessionTransport(queue: queue, limiter: limiter, patience: patience))
         }
+        guard let handler, let transport = transport?.1 else { return }
+        transport.start(request, handler: HTTPHandler(response: { [weak self] response in
+            guard let self, self.handler != nil else { return false }
+            if let next = follow(response, from: request) {
+                hops += 1
+                if hops > 20 { fail(URLError(.httpTooManyRedirects)) } else { send(next, by: next.url.map(Roads.road) ?? road) }
+                return false
+            }
+            if Roads.isWorthAnotherTry(request.url, by: road, status: response.statusCode) { send(request, by: .session); return false }
+            Roads.note(request.url, by: road, status: response.statusCode)
+            return handler.response(response)
+        }, data: handler.data, finish: { [weak self] error in
+            guard let self, self.handler != nil else { return }
+            if let error, Roads.isWorthAnotherTry(request.url, by: road, error: error) { return send(request, by: .session) }
+            fail(error)
+        }))
+    }
+
+    private func fail(_ error: Error?) {
+        let handler = handler
+        cancel()
+        handler?.finish(error)
+    }
+
+    /// The request a redirect asks for.
+    private func follow(_ response: HTTPURLResponse, from request: URLRequest) -> URLRequest? {
+        guard [301, 302, 303, 307, 308].contains(response.statusCode), let place = response.header("Location"), let url = request.url,
+              let target = URL(lenient: place, relativeTo: url), ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { return nil }
+        jar.absorb(response)
+        var next = request
+        next.url = target
         // Secrets stay with the site they belong to.
         next.setValue(jar.header(for: target), forHTTPHeaderField: "Cookie")
-        if original.url?.host?.lowercased() != target.host?.lowercased() || original.url?.scheme != target.scheme && target.scheme == "http" {
+        if url.host?.lowercased() != target.host?.lowercased() || url.scheme != target.scheme && target.scheme == "http" {
             next.setValue(nil, forHTTPHeaderField: "Authorization")
         }
         return next
     }
+}
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
-                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let isWanted = queue.sync { () -> Bool in
-            guard dataTask === task, let handler, let http = response as? HTTPURLResponse else { return false }
-            lastSign = .now()
-            #if !canImport(Darwin)
-            // Linux Foundation also reports a proxy's bare "200 Connection established". The real answer follows.
-            if http.statusCode == 200, http.allHeaderFields.isEmpty { return true }
-            #endif
-            return handler.response(http) && dataTask === task
-        }
-        completionHandler(isWanted ? .allow : .cancel)
+/// Which way to take to a server. The small one is libcurl. URLSession is for networks with a proxy, whose settings
+/// and passwords only the system knows, and for servers that turn curl away because of how it introduces itself.
+enum Roads {
+    private static let known = Locked<[String: HTTPConnection.Road]>([:])
+    /// Lets tests, whose servers do not speak TLS, take part.
+    static let isForAll = Locked(false)
+
+    static func road(to url: URL) -> HTTPConnection.Road {
+        if let road = url.host.flatMap({ host in known.with { $0[host.lowercased()] } }), road == .session { return .session }
+        return SystemProxy.applies(to: url) ? .session : .curl
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        var rest = data
-        while !rest.isEmpty {
-            // A Mac hands over up to 4 MB at once. Under a limit they are passed on bit by bit, so that progress is steady.
-            let limit = limiter?.bytesPerSecond ?? 0, piece = limit > 0 ? rest.prefix(Int(max(16 << 10, limit / 4))) : rest
-            rest = rest.dropFirst(piece.count)
-            let goesOn = queue.sync { () -> Bool in
-                guard dataTask === task, let handler else { return false }
-                lastSign = .now()
-                handler.data(piece)
-                limiter?.note(piece.count)
-                return dataTask === task
-            }
-            guard goesOn else { return }
-            // URLSession reads on once this returns. Nothing else holds a connection back: a suspended task goes on
-            // receiving at full speed. The steps are short so that a new limit, or the end of the task, is noticed soon.
-            while let pause = limiter?.pause, pause > 0, queue.sync(execute: { lastSign = .now(); return dataTask === task }) {
-                Thread.sleep(forTimeInterval: min(pause, 0.2))
-            }
-        }
+    static func isWorthAnotherTry(_ url: URL?, by road: HTTPConnection.Road, status: Int) -> Bool {
+        [403, 406, 429, 503].contains(status) && isUndecided(url, road)
     }
 
-    func urlSession(_ session: URLSession, task finished: URLSessionTask, didCompleteWithError error: Error?) {
-        queue.sync {
-            guard finished === task, let handler else { return }
-            self.handler = nil
-            task = nil
-            handler.finish(error)
-        }
+    static func isWorthAnotherTry(_ url: URL?, by road: HTTPConnection.Road, error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.secureConnectionFailed, .serverCertificateUntrusted].contains(code) && isUndecided(url, road)
+    }
+
+    private static func isUndecided(_ url: URL?, _ road: HTTPConnection.Road) -> Bool {
+        guard road == .curl, let url, let host = url.host?.lowercased(), url.scheme?.lowercased() == "https" || isForAll.current else { return false }
+        return known.with { $0[host] == nil }
+    }
+
+    static func note(_ url: URL?, by road: HTTPConnection.Road, status: Int) {
+        guard (200..<300).contains(status), let host = url?.host?.lowercased() else { return }
+        known.with { if $0[host] == nil { $0[host] = road } }
     }
 }
 
-/// Fetches small resources and media fragments whole, on one reusable connection.
-/// Runs one request at a time.
-final class HTTPFetcher: @unchecked Sendable {
-    typealias Result = (data: Data, response: HTTPURLResponse)
-
-    /// Lives on `queue`, so cancelling before, during or after the request is always observed.
-    private final class Operation: @unchecked Sendable {
-        var isCancelled = false
-        var end: ((Swift.Result<Result, Error>) -> Void)?
+/// The proxy settings of the Mac.
+enum SystemProxy {
+    static func applies(to url: URL) -> Bool {
+        #if canImport(Darwin)
+        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+              let proxies = CFNetworkCopyProxiesForURL(url as CFURL, settings).takeRetainedValue() as? [[String: Any]],
+              let kind = proxies.first?[kCFProxyTypeKey as String] as? String else { return false }
+        return kind != kCFProxyTypeNone as String
+        #else
+        return false // libcurl reads the usual variables
+        #endif
     }
+}
 
-    private let queue = DispatchQueue(label: "xdm.fetch")
-    private let connection: HTTPConnection
-    private let context: HTTPContext
-
-    init(context: HTTPContext, limiter: RateLimiter? = nil) {
-        self.context = context
-        connection = HTTPConnection(queue: queue, limiter: limiter, jar: context.jar)
-    }
-
-    deinit { connection.invalidate() }
-
-    /// Returns the whole body, or hands it on piece by piece if `onData` is given and then returns none of it.
-    /// Less than `range` comes back if the resource is shorter than that.
-    /// - Parameter timeout: how long the entire transfer may take. A silent connection times out regardless.
-    func fetch(_ url: URL, range: Range<Int64>? = nil, limit: Int = 512 << 20, timeout: TimeInterval? = nil,
-               onData: (@Sendable (Data) throws -> Void)? = nil) async throws -> Result {
-        let operation = Operation()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                queue.async { [self] in
-                    if operation.isCancelled { return continuation.resume(throwing: CancellationError()) }
-                    let connection = connection
-                    var body = Data(), head: HTTPURLResponse?, position: Int64 = 0, wanted: Range<Int64>?
-                    operation.end = { result in
-                        operation.end = nil
-                        connection.cancel()
-                        continuation.resume(with: result)
-                    }
-                    connection.start(context.request(for: url, range: range), handler: .init(
-                        response: { response in
-                            head = response
-                            guard (200..<300).contains(response.statusCode) else {
-                                operation.end?(.failure(HTTPStatusError(status: response.statusCode, retryAfter: response.retryAfter)))
-                                return false
-                            }
-                            // A server without range support answers 200 with the whole file.
-                            wanted = response.statusCode == 200 ? range : nil
-                            return true
-                        },
-                        data: { data in
-                            var piece = data
-                            if let wanted {
-                                let from = min(max(0, wanted.lowerBound - position), Int64(data.count))
-                                let to = min(max(0, wanted.upperBound - position), Int64(data.count))
-                                piece = data.dropFirst(Int(from)).prefix(Int(max(0, to - from)))
-                            }
-                            position += Int64(data.count)
-                            if let onData {
-                                do { try onData(piece) } catch { operation.end?(.failure(error)); return }
-                            } else {
-                                body.append(piece)
-                            }
-                            if let wanted, position >= wanted.upperBound, let head { operation.end?(.success((body, head))); return }
-                            if position > Int64(limit) {
-                                operation.end?(.failure(XDMError(.invalid, "The server sent far more data than expected.")))
-                            }
-                        },
-                        finish: { error in
-                            if let error { operation.end?(.failure(error)); return }
-                            guard let head else { operation.end?(.failure(URLError(.badServerResponse))); return }
-                            let expected = head.isIdentityEncoded ? head.expectedContentLength : -1
-                            if position < expected { operation.end?(.failure(URLError(.networkConnectionLost))); return }
-                            operation.end?(.success((body, head)))
-                        }))
-                    if let timeout {
-                        queue.asyncAfter(deadline: .now() + timeout) { operation.end?(.failure(URLError(.timedOut))) }
-                    }
-                }
-            }
-        } onCancel: {
-            queue.async {
-                operation.isCancelled = true
-                operation.end?(.failure(CancellationError()))
-            }
-        }
+extension URL {
+    /// Also reads addresses with characters in them that should have been escaped, as servers send them.
+    init?(lenient text: String, relativeTo base: URL? = nil) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: text, relativeTo: base) { self = url.absoluteURL; return }
+        let allowed = CharacterSet(charactersIn: "!#$%&'()*+,-./:;=?@_~").union(.alphanumerics.intersection(CharacterSet(charactersIn: "\0"..."\u{7f}")))
+        guard let escaped = text.addingPercentEncoding(withAllowedCharacters: allowed), let url = URL(string: escaped, relativeTo: base) else { return nil }
+        self = url.absoluteURL
     }
 }
 
@@ -297,6 +219,14 @@ struct HTTPStatusError: Error, Equatable {
 
 extension HTTPURLResponse {
     func header(_ name: String) -> String? { value(forHTTPHeaderField: name) }
+
+    /// How much data was announced.
+    var length: Int64? { header("Content-Length").flatMap { Int64($0) }.flatMap { $0 >= 0 ? $0 : nil } }
+
+    /// Such as `video/mp4`, without the details after it.
+    var contentType: String? {
+        header("Content-Type")?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+    }
 
     var retryAfter: TimeInterval? { header("Retry-After").flatMap(Double.init).flatMap { $0 >= 0 ? min($0, 60) : nil } }
 

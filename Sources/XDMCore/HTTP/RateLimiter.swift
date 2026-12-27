@@ -8,12 +8,12 @@ public final class RateLimiter: @unchecked Sendable {
 
     /// Zero means unlimited.
     public init(bytesPerSecond: Int64 = 0) {
-        state = Locked(State(rate: Double(bytesPerSecond), tokens: 0, last: Self.now))
+        state = Locked(State(rate: Double(bytesPerSecond), tokens: 0, last: Clock.now))
     }
 
     public var bytesPerSecond: Int64 {
         get { Int64(state.with { $0.rate }) }
-        set { state.with { $0 = State(rate: Double(max(0, newValue)), tokens: 0, last: Self.now) } }
+        set { state.with { $0 = State(rate: Double(max(0, newValue)), tokens: 0, last: Clock.now) } }
     }
 
     /// Opening many connections only to hold each one back would be pointless under a low limit. It would not even hold,
@@ -32,13 +32,11 @@ public final class RateLimiter: @unchecked Sendable {
     private func take(_ count: Int) -> TimeInterval {
         state.with { s in
             guard s.rate > 0 else { return 0 }
-            let now = Self.now
+            let now = Clock.now
             // At most a quarter second of unused allowance can be saved up, which keeps the rate smooth.
             s.tokens = min(s.rate / 4, s.tokens + (now - s.last) * s.rate) - Double(count)
             s.last = now
             return s.tokens < 0 ? -s.tokens / s.rate : 0
         }
     }
-
-    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 }

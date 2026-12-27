@@ -71,6 +71,7 @@ public final class StreamDownload: @unchecked Sendable {
     private let limiter: RateLimiter?
     private let state = Locked(State())
     private let work = WorkQueue()
+    private let loop = CurlLoop()
     private let isStopping = Locked(false)
 
     public var progress: Progress { state.with { $0.progress } }
@@ -106,7 +107,7 @@ public final class StreamDownload: @unchecked Sendable {
                 }
             }
         case .playlist(let url):
-            let list = try await Self.load(url, with: HTTPFetcher(context: context))
+            let list = try await Self.load(url, with: HTTPFetcher(context: context, loop: loop))
             try Self.check(list.media)
             isLive = !list.media.isComplete
             add(list.media.segments)
@@ -126,7 +127,7 @@ public final class StreamDownload: @unchecked Sendable {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 for number in 0..<workers {
                     group.addTask { [self] in
-                        var fetcher = HTTPFetcher(context: context, limiter: limiter)
+                        var fetcher = HTTPFetcher(context: context, limiter: limiter, loop: loop)
                         while let piece = try await nextPiece(for: number) {
                             try Task.checkCancellation()
                             try await download(piece, with: &fetcher)
@@ -210,7 +211,7 @@ public final class StreamDownload: @unchecked Sendable {
     /// Keeps reading a live playlist until it ends, stops growing, or the user stops the recording.
     private func follow(_ url: URL, from first: M3U8.Media) async throws {
         defer { work.close() }
-        let fetcher = HTTPFetcher(context: context)
+        let fetcher = HTTPFetcher(context: context, loop: loop)
         var last = first.segments.last?.sequence ?? -1, target = max(1, first.targetDuration)
         var lastGrowth = Date(), failures = 0, delay = target / 2
         while !isStopping.current {
@@ -284,7 +285,7 @@ public final class StreamDownload: @unchecked Sendable {
                 if let status = (error as? HTTPStatusError)?.status, [404, 410].contains(status), attempt >= 3, allowMissing(index) { return refresh() }
                 try await Self.backOff(after: error, attempt: attempt, limit: 10)
                 // A fresh connection may be routed to a healthier server.
-                fetcher = HTTPFetcher(context: context, limiter: limiter)
+                fetcher = HTTPFetcher(context: context, limiter: limiter, loop: loop)
             }
         }
     }
@@ -325,7 +326,7 @@ public final class StreamDownload: @unchecked Sendable {
             var attempt = 0
             while true {
                 do {
-                    return try await fetch(map.url, range: map.range, key: map.key, sequence: sequence, to: name, timeout: nil, with: HTTPFetcher(context: context))
+                    return try await fetch(map.url, range: map.range, key: map.key, sequence: sequence, to: name, timeout: nil, with: HTTPFetcher(context: context, loop: loop))
                 } catch {
                     attempt += 1
                     try await Self.backOff(after: error, attempt: attempt, limit: 6)
@@ -336,9 +337,9 @@ public final class StreamDownload: @unchecked Sendable {
 
     private let keys = Shared<URL, Data>()
     private func key(_ key: M3U8.Key) async throws -> Data {
-        try await keys.value(for: key.url) { [context] in
+        try await keys.value(for: key.url) { [context, loop] in
             if let inline = Self.dataURL(key.url) { return inline }
-            let fetcher = HTTPFetcher(context: context)
+            let fetcher = HTTPFetcher(context: context, loop: loop)
             var attempt = 0
             while true {
                 do { return try await fetcher.fetch(key.url, limit: 64 << 10).data } catch {
