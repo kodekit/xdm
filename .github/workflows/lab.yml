@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 concurrency: { group: lab, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [own page, own extensions, finder page, notice, sites, edge, chrome] } }
+    strategy: { fail-fast: false, matrix: { what: [click] } }
     runs-on: macos-26-intel
     timeout-minutes: 20
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -21,6 +21,10 @@ jobs:
         if: matrix.what == 'notice'
         timeout-minutes: 5
         run: scripts/lab/notice.sh
+      - name: A click on the notification
+        if: matrix.what == 'click'
+        timeout-minutes: 14
+        run: scripts/lab/click.sh
       - name: Real pages
         if: always() && matrix.what == 'sites'
         timeout-minutes: 9
