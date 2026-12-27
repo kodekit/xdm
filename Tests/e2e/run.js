@@ -300,6 +300,10 @@ const tests = {
       await find(p, 'row', '720p');
       console.log(`      the list came ${Date.now() - start} ms after the pointer set out for the button`);
       assert.equal(lookedUp().filter(l => l.includes('AHEADvideo1')).length, 1);
+      // A video that starts to play is enough; the pointer may still be elsewhere.
+      const watch = await open('https://www.youtube.com/watch?v=PLAYSvideo1', video(`muted src="${base}/media/clip.mp4"`));
+      await watch.evaluate(() => { document.querySelector('video').play(); });
+      await until('the look-ahead', () => lookedUp().at(-1) === 'https://www.youtube.com/watch?v=PLAYSvideo1');
       // On an unknown site only what the page itself loads is looked at.
       const q = await open('/hls'), count = lookedUp().length;
       await sleep(300);

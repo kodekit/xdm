@@ -220,6 +220,15 @@ final class ReaderTests: XCTestCase {
         let refused = await problem { _ = try await self.look(.gallery, page) }
         XCTAssertEqual(refused?.kind, .needsLogin)
         XCTAssertTrue(refused!.message.contains("Settings → Sign-ins"), refused!.message)
+        // A site that gets too many requests is not asked for minutes while someone waits for the list.
+        gallery.answer("echo \"[gallery-dl][error] HttpError: '429 Too Many Requests' for 'https://x.example/'\" >&2; exit 4")
+        let throttled = await problem { _ = try await self.look(.gallery, page) }
+        XCTAssertTrue(throttled!.message.contains("limiting requests"), throttled!.message)
+        XCTAssertTrue(gallery.calls.last!.contains("retries=1 -o sleep-429=3"), gallery.calls.last!)
+        // What was found before the trouble is offered, but not as "all".
+        gallery.answer("echo '[3, \"http://127.0.0.1:1/1.jpg\", {\"extension\": \"jpg\"}]'; echo '[3, \"http://127.0.0.1:1/2.jpg\", {\"extension\": \"jpg\"}]'; echo '[-1, {\"error\": \"HttpError\", \"message\": \"429 Too Many Requests\"}]'; exit 4")
+        let some = try await look(.gallery, page + "?more")
+        XCTAssertEqual(some.qualities.map(\.label), ["Everything", "Picture 1", "Picture 2"])
         // With a sign-in it is tried once more.
         gallery.save("[3, \"http://127.0.0.1:1/1.jpg\", {\"extension\": \"jpg\"}]", as: "picture")
         gallery.answer("if [ -n \"$session\" ]; then cat \"$D/picture\"; else echo '[-1, {\"error\": \"AuthRequired\", \"message\": \"login\"}]'; fi")

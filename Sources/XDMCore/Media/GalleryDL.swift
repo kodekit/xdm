@@ -6,8 +6,8 @@ public enum GalleryDL {
     public static var config: URL { Paths.home.appendingPathComponent("gallery-dl.conf") }
 
     /// A lookup ends here. Galleries can be endless, reading them takes a request for every page, and a site that gets
-    /// too many of those makes gallery-dl wait for minutes.
-    static let mostFiles = 200, patience = 15.0
+    /// too many of those makes gallery-dl wait for minutes. That is fine for a download, but not while someone waits for a list.
+    static let mostFiles = 200, patience = 15.0, inHaste = ["-o", "retries=1", "-o", "sleep-429=3"]
 
     private struct Enough: Error {}
 
@@ -24,7 +24,7 @@ public enum GalleryDL {
     static func read(_ errand: Errand) async throws -> Errand.Findings {
         let root = URL(string: "/", relativeTo: errand.url)?.absoluteString ?? errand.url.absoluteString
         let found = Locked((files: [MediaFormat](), title: String?.none, error: String?.none)), start = Date()
-        let arguments = arguments(errand) + ["--resolve-json", "-o", "output.jsonl=true", "-o", "output.private=true"] + errand.options + [errand.url.absoluteString]
+        let arguments = arguments(errand) + ["--resolve-json", "-o", "output.jsonl=true", "-o", "output.private=true"] + inHaste + errand.options + [errand.url.absoluteString]
         var result: Subprocess.Result?
         do {
             result = try await withThrowingTaskGroup(of: Subprocess.Result.self) { group in
@@ -60,7 +60,7 @@ public enum GalleryDL {
         }
         var info = MediaInfo(url: errand.url, title: title ?? "", site: Prober.site(errand.url))
         info.thumbnail = files.first { Quality.isPicture($0.ext) }?.url
-        return .init(info: info, formats: files, isComplete: result != nil)
+        return .init(info: info, formats: files, isComplete: result?.status == 0 && error == nil)
     }
 
     private static func file(_ link: String, _ details: [String: Any], number: Int, referer: String) -> MediaFormat? {

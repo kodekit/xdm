@@ -1,6 +1,8 @@
 // The same steps on real pages, with the real yt-dlp. Needs a connection to the sites.
 //
 //   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video]
+//
+// With REST=1 the pointer rests on the video first, until the button names the best quality. TOOL=Lux opens that tool's page of the menu.
 const fs = require('fs'), path = require('path'), os = require('os');
 const { root, sleep, until, launch, startApp, ask, find, rows, click, openMenu } = require('./browser.js');
 
@@ -25,10 +27,25 @@ async function main() {
     return !!v;
   }, selector).catch(() => false), 25_000);
   await sleep(2500);
+  if (process.env.REST) {
+    step = 'rest on the video';
+    const video = page.locator('[data-test=here]'), before = Date.now();
+    await video.scrollIntoViewIfNeeded();
+    const box = await video.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    let moves = 0; // a pointer that does not move lets the button disappear
+    const { text } = await until('a named quality', async () => {
+      await page.mouse.move(box.x + box.width / 2 + ++moves % 5, box.y + box.height / 2);
+      return find(page, 'pill', '·', 400).catch(() => null);
+    }, 45_000);
+    console.log(`${name}: the button says "${text}" after ${Date.now() - before} ms`);
+    if (shots) await page.screenshot({ path: path.join(shots, `live-${name}-button.png`) });
+  }
   step = 'find the button';
   await openMenu(page, '[data-test=here]');
   step = 'wait for the list';
-  const start = Date.now();
+  let start = Date.now();
+  if (process.env.TOOL) { await click(page, await find(page, 'tab', process.env.TOOL)); start = Date.now(); }
   await find(page, 'title', '', 45_000);
   const listed = Date.now() - start, row = await find(page, 'row', label, 2000).catch(() => null);
   console.log(`${name}: list after ${listed} ms\n  ${(await rows(page)).join('\n  ')}`);
