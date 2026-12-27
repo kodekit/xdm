@@ -1,10 +1,10 @@
 name: Lab
 on: { push: { branches: ['claude/**'] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: lab-quick, cancel-in-progress: true }
+concurrency: { group: lab-final, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [quick], machine: [1, 2] } }
+    strategy: { fail-fast: false, matrix: { what: [menu], machine: [1, 2] } }
     runs-on: macos-26-intel
     timeout-minutes: 14
     env: { GH_TOKEN: "${{ github.token }}" }

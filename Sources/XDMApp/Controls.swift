@@ -45,6 +45,10 @@ extension NSAlert {
     /// For a program that has no window it could belong to.
     @discardableResult
     func runInFront() -> NSApplication.ModalResponse {
+        // macOS gives the keyboard only to a program that already shows something.
+        layout()
+        window.center()
+        window.orderFrontRegardless()
         NSApp.activate(ignoringOtherApps: true)
         return runModal()
     }
