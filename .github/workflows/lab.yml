@@ -1,12 +1,12 @@
 name: Lab
 on: { push: { branches: ['claude/**'] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: lab-menu-3, cancel-in-progress: true }
+concurrency: { group: lab-quick, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [menu] } }
+    strategy: { fail-fast: false, matrix: { what: [quick], machine: [1, 2] } }
     runs-on: macos-26-intel
-    timeout-minutes: 9
+    timeout-minutes: 14
     env: { GH_TOKEN: "${{ github.token }}" }
     steps:
       - uses: actions/checkout@v7
@@ -14,4 +14,4 @@ jobs:
       - run: scripts/lab/${{ matrix.what }}.sh
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "lab-${{ matrix.what }}", retention-days: 3, path: out }
+        with: { name: "lab-${{ matrix.what }}-${{ matrix.machine }}", retention-days: 3, path: out }
