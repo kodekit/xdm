@@ -120,7 +120,7 @@ case "press":
         guard let action = names.first(where: { $0.contains("Name:\(words[2])\n") }) ?? (texts(element).contains(words[2]) && names.contains("AXPress") ? "AXPress" : nil) else { return false }
         isDone = AXUIElementPerformAction(element, action as CFString) == .success; if words.count > 3 { print("in: \(texts(element).joined(separator: " | "))") }; return true
     }
-    print(isDone ? "pressed: \(words[2])" : "not pressed: \(words[2]); there is: \(known.sorted())")
+    print(isDone ? "pressed: \(words[2])" : "not pressed: \(words[2]); there is: \(known.sorted())"); exit(isDone ? 0 : 1)
 case "window":
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
     let own = all.compactMap { w -> (Int, Double)? in
