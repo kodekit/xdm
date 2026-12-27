@@ -51,7 +51,7 @@ async function launch({ profile, bin, env, args = [] }) {
       await until('the end of the background script', () => own().runningStatus === 'stopped');
       await page.close();
     },
-    async close() { await connection.close(); browser.kill(); },
+    async close() { await Promise.race([connection.close(), sleep(3000)]); browser.kill(); }, // Edge never says goodbye
   };
 }
 
