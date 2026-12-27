@@ -80,7 +80,18 @@ If yt-dlp fails on a site it should know, the streams the tab has loaded are off
 - AppKit instead of a web view or SwiftUI; no background work without downloads; lists and menus are updated only while
   they can be seen; progress is reported twice a second.
 - Nothing is held in memory that can go to disk, and what was needed for a moment is given back to macOS right after.
-- *Measured* on Tahoe, as the Activity Monitor counts it: MEMORY
+- *Measured* on Tahoe, as the Activity Monitor counts it:
+
+| | MB |
+| --- | --- |
+| In the background, idle | 5.2 to 6.6 |
+| Downloading 3 GB at full speed | 6.2 |
+| Looking up a Facebook video, downloading and joining it | 6.3, for a moment 9.0 |
+| The window process with the list | 18 to 23 |
+| The window process after every window was open | 52 |
+| 20 seconds after the last window was closed | 6.3 |
+
+While yt-dlp, Lux, you-get, gallery-dl or FFmpeg run, they are programs of their own with their own memory.
 
 ## Tests
 

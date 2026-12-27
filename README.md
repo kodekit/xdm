@@ -11,7 +11,7 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a
   restart, and even if the link has died in the meantime: give it a new one and it goes on where it stopped.
 - **Original files first**, as the site has them, without converting. If you want another format, there are 32.
-- **Light**: 6 to 7 MB of memory in the background, also while it downloads.
+- **Light**: about 6 MB of memory in the background, also while it downloads.
 
 ![The button on a video, with its qualities](docs/images/button.jpg)
 
