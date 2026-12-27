@@ -1,7 +1,7 @@
 name: Lab
 on: { push: { branches: ['claude/**'] } }
 permissions: { contents: read, actions: read }
-concurrency: { group: lab, cancel-in-progress: true }
+concurrency: { group: lab-last, cancel-in-progress: true }
 jobs:
   lab:
     strategy: { fail-fast: false, matrix: { what: [quit, click, pics] } }
