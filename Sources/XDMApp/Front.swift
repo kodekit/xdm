@@ -48,7 +48,7 @@ final class Front: NSObject, NSApplicationDelegate {
         case .settings(let page):
             settings.select(page)
             present(settings)
-        case .quit: return NSApp.leave()
+        case .quit: return isAsking ? NSApp.activate(ignoringOtherApps: true) : NSApp.leave() // leaving once more would close the question
         }
         if BrowserSetup.isInTemporaryPlace, !hasExplained { explainTemporaryPlace() }
     }
@@ -111,7 +111,7 @@ final class Front: NSObject, NSApplicationDelegate {
     }
 
     private func agreesToQuit() -> Bool {
-        guard !isAsking else { return false } // asked for a second time, while the question is still there
+        guard !isAsking else { return false }
         isAsking = true
         defer { isAsking = false }
         let answer = NSAlert("Downloads are still running", "They will be paused. You can resume them the next time you open XDM.", buttons: ["Quit", "Cancel"]).runInFront()
