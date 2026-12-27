@@ -11,17 +11,27 @@
   header span { flex: 1; color: light-dark(#6e6e73, #a1a1a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header button { padding: 4px 10px; border: 1px solid light-dark(#c7c7cc, #55555a); border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; }
   header button:hover { background: light-dark(#f0f0f3, #333337); }
-  #found { max-height: 330px; overflow-y: auto; padding: 2px 0 6px; }
+  #found { max-height: 300px; overflow-y: auto; padding: 2px 0 6px; }
   footer { padding: 8px 12px 10px; border-top: 1px solid light-dark(#e3e3e6, #3a3a3d); }
   label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
   input { margin: 0; accent-color: #2f6fed; }
+  #signin { margin-top: 6px; padding-top: 6px; border-top: 1px solid light-dark(#e3e3e6, #3a3a3d); }
+  #signin p { margin: 2px 0 0 21px; color: light-dark(#6e6e73, #a1a1a6); font-size: 12px; }
+  #signin p.error { color: light-dark(#b3261e, #ff8a80); }
+  #everywhere { margin-left: 21px; }
 </style>
 <header><img src="icon.svg#svgView(viewBox(96,96,832,832))" alt=""><b>XDM</b><span id="status" role="status"></span><button id="open" type="button">Open</button></header>
 <main id="found"></main>
 <footer>
   <label><input type="checkbox" id="button"> Show the button on videos</label>
   <label id="site"><input type="checkbox" id="here"> <span></span></label>
+  <label><input type="checkbox" id="ahead"> Fetch the qualities in advance</label>
   <label><input type="checkbox" id="takeover"> Let XDM handle downloads over 1 MB</label>
+  <div id="signin" hidden>
+    <label><input type="checkbox" id="keep"> <span></span></label>
+    <label id="everywhere"><input type="checkbox" id="always"> Use it for every download there</label>
+    <p>For when the site asks for it, also with links you paste.</p>
+  </div>
 </footer>
 <script src="menu.js"></script>
 <script src="popup.js" type="module"></script>

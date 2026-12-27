@@ -6,8 +6,14 @@ import './takeover.js';
 import { ask, cookiesFor, cookiesFrom, headersFor } from './app.js';
 import { streamsIn, noticed } from './streams.js';
 
-chrome.runtime.onMessage.addListener((message, sender) => {
+const TOOLS = ['yt-dlp', 'lux', 'you-get', 'gallery-dl'];
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'playlist' && sender.tab && typeof message.url === 'string') noticed(sender.tab.id, sender.documentId, message);
+  if (message.type === 'ahead' && sender.tab) {
+    lookAhead(message, sender).then(reply, () => reply(null));
+    return true;
+  }
 });
 
 chrome.runtime.onConnect.addListener(port => {
@@ -17,7 +23,7 @@ chrome.runtime.onConnect.addListener(port => {
   port.onMessage.addListener(async message => {
     try {
       if (message.type === 'look') await look(message, port.sender, menu, send);
-      if (message.type === 'pick') { await pick(message, menu); send({ type: 'added', pick: message.pick }); }
+      if (message.type === 'pick') { const { isResumed } = await pick(message, menu); send({ type: 'added', pick: message.pick, isResumed }); }
     } catch (error) { send({ type: 'error', pick: message.pick, kind: error.kind, message: error.message }); }
   });
 });
@@ -26,12 +32,13 @@ chrome.runtime.onConnect.addListener(port => {
 
 async function look(query, sender, menu, send) {
   const { tab, frame, candidates } = await (menu.meant = videosMeant(query, sender));
-  const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id).catch(error => ({ ...c, error }))));
+  const onProgress = ({ name, fraction }) => send({ type: 'progress', name, fraction });
+  const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id, { onProgress }).catch(error => ({ ...c, error }))));
   const looked = await inspectAll(candidates);
   let found = arrange(looked.filter(c => c.reply), query);
-  if (!found.length && query.link && query.duration && !['drm', 'missing', 'unavailable', 'closed'].includes(looked[0].error.kind)) {
+  if (!found.length && query.link && query.tool === 'yt-dlp' && query.duration && !['drm', 'missing', 'unavailable', 'closed'].includes(looked[0].error.kind)) {
     // yt-dlp is stuck on a site it should know. What the player itself loaded may still do.
-    const streams = (await candidatesFor({ ...query, link: null }, tab, frame, sender.documentId)).filter(c => c.kind !== 'page');
+    const streams = (await candidatesFor({ ...query, link: null, tool: null }, tab, frame, sender.documentId)).filter(c => c.kind !== 'page');
     found = arrange((await inspectAll(streams)).filter(c => c.reply && near(lengthOf(c), query.duration)), query);
   }
   if (!found.length) throw looked[0].error;
@@ -51,11 +58,12 @@ async function videosMeant(query, sender) {
 
 async function candidatesFor(query, tab, frame, document) {
   const page = tab.url, title = pageTitle(tab), common = { page, title, height: query.height ?? undefined };
+  const tool = TOOLS.find(t => t === query.tool);
   const ofPage = async url => ({
-    kind: 'page', request: { ...common, url, headers: headersFor(frame === url ? page : frame), cookies: await cookiesFor(url) },
+    kind: 'page', request: { ...common, url, tool, headers: headersFor(frame === url ? page : frame), cookies: await cookiesFor(url) },
   });
   if (query.link) return [await ofPage(query.link)];
-  if (query.search) return [await ofPage(frame)];
+  if (tool) return [await ofPage(frame)];
 
   const all = await streamsIn(tab.id), own = all.filter(s => s.document === document || !s.document);
   const streams = query.all || !own.length ? all : own;
@@ -70,16 +78,16 @@ async function candidatesFor(query, tab, frame, document) {
   return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, height: s.height, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 
-async function inspect(candidate, tab) {
+async function inspect(candidate, tab, { quiet, onProgress } = {}) {
+  const look = async request => ({ ...candidate, request, reply: await ask('look', { ...request, quiet }, undefined, onProgress) });
   try {
-    return { ...candidate, reply: await ask('look', candidate.request) };
+    return await look(candidate.request);
   } catch (error) {
     // Some playlist addresses work only once. The page still has what it received.
     if (candidate.kind !== 'hls' || error.kind === 'drm' || !candidate.document || candidate.request.url.startsWith('data:')) throw error;
     const url = await chrome.tabs.sendMessage(tab, { type: 'text', url: candidate.request.url }, { documentId: candidate.document }).catch(() => null);
     if (!url) throw error;
-    const request = { ...candidate.request, url };
-    return { ...candidate, request, reply: await ask('look', request) };
+    return look({ ...candidate.request, url });
   }
 }
 
@@ -96,6 +104,50 @@ function arrange(found, query) {
 
 const pageTitle = tab => (tab.title ?? '').replace(/^\(\d+\+?\)\s*/, '').trim() || undefined;
 
+// Looking ahead: while the pointer rests on a video the app finds out what there is, so that the list is there at once
+// when someone clicks. The app keeps what it learns for some minutes; here is only noted what was asked for already.
+
+const ahead = { asked: new Map(), waiting: [], isBusy: false, pausedUntil: 0 };
+
+/** Resolves with the name of the best quality, or null. */
+async function lookAhead(query, sender) {
+  const { ahead: isOn = true } = await chrome.storage.local.get('ahead');
+  if (!isOn || sender.tab.incognito || Date.now() < ahead.pausedUntil) return null;
+  query.tool = query.link ? 'yt-dlp' : null;
+  const { tab, candidates } = await videosMeant(query, sender);
+  // On sites nobody knows, a tool only starts once the pointer is on the button.
+  if (!query.link && !query.isClose && candidates.some(c => c.kind === 'page')) return null;
+  const key = candidates.map(c => c.request.url).join(' '), before = ahead.asked.get(key);
+  if (before && before.until > Date.now()) return before.answer;
+  const answer = inTurn(async () => {
+    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { quiet: true }).catch(error => ({ error }))));
+    if (looked.some(c => ['unavailable', 'missing', 'closed'].includes(c.error?.kind))) {
+      ahead.pausedUntil = Date.now() + 30_000;
+      return undefined;
+    }
+    const best = arrange(looked.filter(c => c.reply), query)[0];
+    return best ? describe(best).rows.find(r => !r.isSound)?.label ?? null : null;
+  }).then(label => { if (label === undefined) ahead.asked.delete(key); return label ?? null; });
+  ahead.asked.set(key, { until: Date.now() + 9 * 60_000, answer });
+  if (ahead.asked.size > 200) ahead.asked.delete(ahead.asked.keys().next().value);
+  return answer;
+}
+
+/** One after the other, the latest first. What had to wait for long is no longer looked at by anyone. */
+function inTurn(work) {
+  return new Promise(resolve => {
+    ahead.waiting.push({ work, resolve });
+    if (ahead.waiting.length > 3) ahead.waiting.shift().resolve(undefined);
+    if (!ahead.isBusy) workOff();
+  });
+}
+
+async function workOff() {
+  ahead.isBusy = true;
+  for (let next; next = ahead.waiting.pop();) next.resolve(await next.work().catch(() => null));
+  ahead.isBusy = false;
+}
+
 // Describing
 
 function describe({ reply, request, height }) {
@@ -110,11 +162,14 @@ function describe({ reply, request, height }) {
   return {
     title, isLive,
     rows: qualities.map(q => ({
-      label: q.label, detail: [q.kind === 'video' && q.container.toUpperCase(), q.kind === 'video' && q.codecs, q.isSilent && 'no sound'].filter(Boolean).join(' · '),
-      size: q.bytes ? (q.isEstimate ? '≈ ' : '') + bytes(q.bytes) : '', isSound: q.kind === 'audio', isMore: q.isAlternate,
+      label: q.label, detail: detailOf(q), size: q.bytes ? (q.isEstimate ? '≈ ' : '') + bytes(q.bytes) : '',
+      isSound: q.kind === 'audio' && !q.isTrack, isMore: q.isAlternate, isTrack: q.isTrack,
     })),
   };
 }
+
+const detailOf = q => (['file', 'all'].includes(q.kind) ? [q.name, q.codecs] : [q.container?.toUpperCase(), q.codecs, q.isSilent && 'no sound'])
+  .filter(text => text && text.toUpperCase() !== q.label.toUpperCase()).join(' · ');
 
 function bytes(count) {
   if (!count) return '';
@@ -132,11 +187,11 @@ function clock(seconds) {
 
 // Downloading
 
-/** `choice` is `[source, row]`, or a kind of file if the list was not there yet. */
+/** `choice` is `[source, row]`, or what is wanted if the list was not there yet. */
 async function pick({ pick: choice }, menu) {
   if (typeof choice === 'string') {
     const { candidates } = await menu.meant; // a quick click comes before this is known
-    return ask('add', { ...candidates[0].request, want: { kind: choice === 'mp3' ? 'mp3' : 'video' } });
+    return ask('add', { ...candidates[0].request, want: { kind: ['mp3', 'all'].includes(choice) ? choice : 'video' } });
   }
   const { request, reply } = menu.sources[choice[0]], row = choice[1], media = reply.media;
   if (reply.file) {
@@ -147,8 +202,8 @@ async function pick({ pick: choice }, menu) {
     const entry = media.entries[row - 1];
     return ask('add', { ...request, title: entry?.title ?? media.title, url: entry?.url ?? request.url, playlistIndex: entry?.index, want: { kind: 'video' } });
   }
-  const quality = media.qualities[row], kind = quality.kind === 'video' ? 'video' : quality.id.startsWith('mp3:') ? 'mp3' : 'm4a';
-  return ask('add', { ...request, title: media.title, token: media.token, want: { kind, height: quality.height, id: quality.id } });
+  const { id, kind, height } = media.qualities[row];
+  return ask('add', { ...request, title: media.title, token: media.token, want: { kind: kind === 'audio' && id.startsWith('mp3:') ? 'mp3' : kind, height, id } });
 }
 
 // The context menu

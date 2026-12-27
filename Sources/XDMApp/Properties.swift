@@ -14,7 +14,7 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate, NSTextFieldD
     private let page = NSTextField(labelWithString: ""), sources = NSTextField(wrappingLabelWithString: "")
     private let size = NSTextField(labelWithString: ""), resumable = NSTextField(labelWithString: ""), format = NSTextField(wrappingLabelWithString: "")
     private let reader = NSTextField(wrappingLabelWithString: ""), dates = NSTextField(labelWithString: ""), saved = NSTextField(labelWithString: "")
-    private lazy var folder = FolderChooser(item.folder) { [weak self] in self.map { $0.model.send(.edit($0.id, name: nil, folder: $0.folder.folder)) } }
+    private let folder: FolderChooser
     private let fetch = NSButton(title: "Get New Link from Web Page", target: nil, action: nil), openPage = NSButton(title: "Open", target: nil, action: nil)
     private let grid = NSGridView()
     private var rows: [String: NSGridRow] = [:]
@@ -26,6 +26,7 @@ final class PropertiesWindow: NSWindowController, NSWindowDelegate, NSTextFieldD
 
     init(_ item: Item, onClose: @escaping () -> Void) {
         (id, self.item, self.onClose) = (item.id, item, onClose)
+        folder = FolderChooser(item.folder) { Model.shared.send(.edit(item.id, name: nil, folder: $0)) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true)
         super.init(window: window)
         window.isReleasedWhenClosed = false

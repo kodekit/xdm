@@ -2,16 +2,17 @@
 (() => {
   const MARGIN = 10, WIDTH = 330;
   const { make } = XDMMenu;
-  let settings = { button: true, excluded: [] };
+  const defaults = { button: true, excluded: [], ahead: true };
+  let settings = { ...defaults };
   let ui = null, video = null, menu = null, hideTimer = 0, follow = 0, lastMove = 0;
 
   // An embedded player follows the choice made for the page around it.
   const site = new URL(([...location.ancestorOrigins].at(-1) ?? location.origin).replace(/^null$/, 'https://unknown')).hostname;
   const isOff = () => !settings.button || settings.excluded.includes(site) || !chrome.runtime?.id;
-  chrome.storage.local.get(settings).then(stored => { settings = stored; });
+  chrome.storage.local.get(defaults).then(stored => { settings = stored; });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    for (const key of ['button', 'excluded']) if (changes[key]) settings[key] = changes[key].newValue ?? { button: true, excluded: [] }[key];
+    for (const key in defaults) if (changes[key]) settings[key] = changes[key].newValue ?? defaults[key];
     if (isOff()) hide();
   });
 
@@ -104,7 +105,7 @@
     for (const type of ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'wheel', 'keydown', 'keyup', 'keypress']) {
       host.addEventListener(type, event => { event.stopPropagation(); if (type === 'keydown' && event.key === 'Escape') closeMenu(); }, { passive: true });
     }
-    host.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    host.addEventListener('pointerenter', event => { clearTimeout(hideTimer); if (event.isTrusted && !menu) prepare(true); });
     host.addEventListener('pointerleave', () => hideSoon());
     return { host, root, pill, label, panel };
   }
@@ -116,12 +117,30 @@
     if (menu || isOff() || document.fullscreenElement) return;
     ui ??= build();
     if (!ui.host.isConnected) document.documentElement.append(ui.host);
-    if (video !== target) ui.label.textContent = 'Download';
+    const address = target.currentSrc;
+    if (video !== target || address !== prepared.address) {
+      ui.label.textContent = 'Download';
+      clearTimeout(prepared.timer);
+      prepared = { address, timer: setTimeout(prepare, 400) };
+    }
     video = target;
     style('display', 'block');
     place();
     follow ||= setInterval(place, 250);
     if (duration) hideSoon(duration); else clearTimeout(hideTimer);
+  }
+
+  // While someone still looks at the video, the app finds out what there is to choose from. The button then names the best.
+
+  let prepared = {};
+  function prepare(isClose = false) {
+    const target = video, { address } = prepared;
+    if (!target || !settings.ahead || document.hidden || !chrome.runtime?.id) return;
+    const query = describe(target);
+    if (query.isProtected) return;
+    chrome.runtime.sendMessage({ type: 'ahead', ...query, isClose }).then(best => {
+      if (best && video === target && address === prepared.address && !menu) { ui.label.textContent = `Download · ${best}`; place(); }
+    }, () => {});
   }
 
   function place() {
@@ -142,10 +161,12 @@
 
   function hide() {
     clearTimeout(hideTimer);
+    clearTimeout(prepared.timer);
     clearInterval(follow);
     follow = 0;
     closeMenu();
     video = null;
+    prepared = {};
     if (ui) style('display', 'none');
   }
 

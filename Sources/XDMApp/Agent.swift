@@ -73,7 +73,7 @@ final class Agent: NSObject, NSApplicationDelegate {
 
     /// yt-dlp is always there. The other tools come when they are needed, and everything that is there stays current.
     private func updateTools() {
-        let settings = settings, toolbox = manager.prober.toolbox
+        let settings = settings, toolbox = Toolbox.shared
         Task {
             try? await toolbox.install(.ytdlp, settings.ytdlpChannel)
             if settings.updatesTools { await toolbox.updateAll(settings.ytdlpChannel) }
@@ -113,7 +113,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     private func listChanged() {
         window?.host.changed()
         let isBusy = manager.snapshot.items.contains(where: \.state.isActive)
-        status?.show(isBusy: isBusy)
+        status?.mark(isBusy: isBusy)
         if isBusy, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Downloading") // the Mac stays awake
         } else if !isBusy, let activity = awake {
@@ -181,7 +181,7 @@ final class WindowProcess {
         for standard in Int32(0)...2 { posix_spawn_file_actions_addinherit_np(&actions, standard) }
         posix_spawn_file_actions_adddup2(&actions, ends[1], Self.line)
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let arguments = [program, Self.flag].map { strdup($0) } + [nil]
+        let arguments: [UnsafeMutablePointer<CChar>?] = [strdup(program), strdup(Self.flag), nil]
         defer { arguments.forEach { free($0) } }
         let failure = posix_spawn(&pid, program, &actions, &attributes, arguments, environ)
         guard failure == 0 else { close(ends[0]); throw XDMError(.invalid, String(cString: strerror(failure))) }

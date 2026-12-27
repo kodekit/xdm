@@ -1,4 +1,5 @@
 import AppKit
+import XDMCore
 
 /// Lets buttons and menu items run a closure.
 @MainActor

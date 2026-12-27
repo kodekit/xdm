@@ -1,4 +1,5 @@
-// The list of qualities, shown below the button on a video and in the toolbar popup.
+// The list of qualities, shown below the button on a video and in the toolbar popup. Every tool has a page of its own,
+// because each of them finds different things.
 // Everything is built from elements and text: page rules against inserted markup do not matter, and titles
 // cannot turn into code.
 globalThis.XDMMenu = (() => {
@@ -6,6 +7,10 @@ globalThis.XDMMenu = (() => {
     :host { color-scheme: light dark; }
     * { box-sizing: border-box; margin: 0; }
     .menu { font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: light-dark(#1d1d1f, #f2f2f4); text-align: left; user-select: none; }
+    .tabs { display: flex; gap: 2px; padding: 6px 8px; position: sticky; top: 0; z-index: 1; background: light-dark(#fff, #242427); border-bottom: 1px solid light-dark(#e3e3e6, #3a3a3d); }
+    .tab { flex: auto; padding: 4px 5px; border: 0; border-radius: 6px; background: none; color: light-dark(#6e6e73, #a1a1a6); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+    .tab:hover, .tab:focus-visible { background: light-dark(#f0f0f3, #333337); outline: none; }
+    .tab[aria-selected="true"] { background: #2f6fed; color: #fff; }
     .title { padding: 9px 12px 7px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .live { color: #e5383b; margin-right: 6px; }
     .row { display: grid; grid-template-columns: minmax(64px, auto) 1fr auto; gap: 10px; align-items: baseline; width: 100%; padding: 6px 12px; border: 0;
@@ -33,26 +38,25 @@ globalThis.XDMMenu = (() => {
     return element;
   }
 
-  return class XDMMenu {
-    static make = make;
-    static styleFor(root, extra = '') {
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync(STYLE + extra);
-      root.adoptedStyleSheets = [sheet];
-    }
+  const TOOLS = [['yt-dlp', 'yt-dlp'], ['lux', 'Lux'], ['you-get', 'you-get'], ['gallery-dl', 'gallery-dl']];
+  /** What can be chosen before the list is there. */
+  const QUICK = {
+    'yt-dlp': [[{ label: 'Best quality' }, 'video'], [{ label: 'Audio', detail: 'MP3' }, 'mp3']], lux: [[{ label: 'Best quality' }, 'video']],
+    'you-get': [[{ label: 'Best quality' }, 'video']], 'gallery-dl': [[{ label: 'All files' }, 'all']],
+  };
 
-    /** `query` says which video is meant; see `look` in background.js. */
-    constructor(query, { onAdded = () => {}, onResize = () => {} } = {}) {
-      this.element = make('div', 'menu');
+  /** What one of the tools has found, or without one what the page itself has loaded. */
+  class View {
+    constructor(query, tool, { onAdded, onResize }) {
+      this.element = make('div', 'view');
       this.element.setAttribute('role', 'menu');
-      Object.assign(this, { query, onAdded, onResize });
+      Object.assign(this, { query, tool, onAdded, onResize, quick: query.link ? QUICK[tool] ?? [] : [] });
       this.look();
     }
 
     close() { clearInterval(this.pulse); this.port?.disconnect(); this.port = null; }
 
-    look(change = {}) {
-      Object.assign(this.query, change);
+    look() {
       this.close();
       const port = this.port = chrome.runtime.connect({ name: 'menu' });
       port.onMessage.addListener(message => this.receive(message));
@@ -65,18 +69,20 @@ globalThis.XDMMenu = (() => {
       this.pulse = setInterval(() => port.postMessage({ type: 'stay' }), 20_000);
       this.isDone = false;
       this.asked = performance.now();
-      this.port.postMessage({ type: 'look', ...this.query });
-      const waiting = make('div', 'note', make('span', 'spin'), 'Looking for qualities…');
+      this.port.postMessage({ type: 'look', ...this.query, tool: this.tool });
+      this.status = make('span', '', 'Looking for qualities…');
+      const waiting = make('div', 'note', make('span', 'spin'), this.status);
       waiting.setAttribute('role', 'status');
-      this.show(waiting, ...this.query.link ? [make('div', 'line'), this.row({ label: 'Best quality' }, 'video'), this.row({ label: 'Audio', detail: 'MP3' }, 'mp3')] : []);
+      this.show(waiting, ...this.quick.length ? [make('div', 'line'), ...this.quick.map(([row, pick]) => this.row(row, pick))] : []);
     }
 
     show(...children) { this.element.replaceChildren(...children); this.onResize(); }
 
     receive(message) {
       const button = message.pick === undefined ? null : [...this.element.querySelectorAll('.row')].find(b => b.dataset.pick === JSON.stringify(message.pick));
+      if (message.type === 'progress') this.status.textContent = `Installing ${message.name}… ${Math.floor(message.fraction * 100)} %`;
       if (message.type === 'found') this.list(message.sources);
-      if (message.type === 'added') { if (button) this.mark(button, 'Added to XDM', 'done'); this.onAdded(); }
+      if (message.type === 'added') { if (button) this.mark(button, message.isResumed ? 'Continues where it stopped' : 'Added to XDM', 'done'); this.onAdded(); }
       if (message.type === 'error') this.fail(message, button);
     }
 
@@ -112,7 +118,7 @@ globalThis.XDMMenu = (() => {
     list(sources) {
       this.isDone = true;
       // The rows shown while waiting go away now, perhaps in the very moment someone clicks one of them.
-      if (this.query.link && performance.now() - this.asked > 300) this.replaced = performance.now();
+      if (this.quick.length && performance.now() - this.asked > 300) this.replaced = performance.now();
       const parts = [...this.element.querySelectorAll('.row:disabled, .error')]; // what was chosen while waiting stays, with the answer
       sources.forEach(({ title, rows, isLive, isFile }, s) => {
         const heading = make('div', 'title', title ?? 'Video');
@@ -123,15 +129,18 @@ globalThis.XDMMenu = (() => {
         if (!isMore) parts.push(...parts.length ? [make('div', 'line')] : [], heading);
         const buttons = rows.map((row, r) => ({ row, button: this.row(row, [s, r]) }));
         const pick = test => buttons.filter(({ row }) => test(row)).map(({ button }) => button);
-        const main = pick(r => !r.isSound && !r.isMore), sound = pick(r => r.isSound), more = pick(r => r.isMore);
+        /** Rows that few people need stay behind one that opens them. */
+        const fold = (buttons, label) => {
+          if (!buttons.length) return;
+          const open = this.action(label, () => { open.replaceWith(make('div', 'line'), ...buttons); this.onResize(); });
+          parts.push(open);
+        };
+        const main = pick(r => !r.isSound && !r.isMore && !r.isTrack), sound = pick(r => r.isSound), more = pick(r => r.isMore), tracks = pick(r => r.isTrack);
         parts.push(...main);
         if (sound.length) parts.push(...main.length ? [make('div', 'line')] : [], ...sound);
-        if (more.length) {
-          const open = this.action(`${more.length} more ${more.length === 1 ? 'encoding' : 'encodings'}…`, () => { open.replaceWith(...more); this.onResize(); });
-          parts.push(open);
-        }
+        fold(more, `${more.length} more ${more.length === 1 ? 'encoding' : 'encodings'}…`);
+        fold(tracks, `${tracks.length} original ${tracks.length === 1 ? 'format' : 'formats'}, as the site has them…`);
       });
-      if (!this.query.link && !this.query.search) parts.push(make('div', 'line'), this.action('Search the page with yt-dlp', () => this.look({ search: true })));
       this.show(...parts);
     }
 
@@ -140,9 +149,46 @@ globalThis.XDMMenu = (() => {
       const note = make('div', 'note error', message);
       note.setAttribute('role', 'alert');
       if (button) { button.disabled = false; button.lastChild.textContent = ''; button.after(note); return this.onResize(); }
-      const offerSearch = !this.query.link && !this.query.search && !['missing', 'unavailable', 'drm'].includes(kind);
       if (kind === 'none') note.classList.remove('error');
-      this.show(note, this.action('Try again', () => this.look()), ...offerSearch ? [this.action('Search the page with yt-dlp', () => this.look({ search: true }))] : []);
+      const hasOthers = !['missing', 'unavailable', 'drm'].includes(kind);
+      this.show(note, this.action('Try again', () => this.look()), ...hasOthers ? [make('div', 'note', 'Another tool above may find something.')] : []);
     }
+  }
+
+  return class XDMMenu {
+    static make = make;
+    static styleFor(root, extra = '') {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(STYLE + extra);
+      root.adoptedStyleSheets = [sheet];
+    }
+
+    /** `query` says which video is meant; see `look` in background.js. */
+    constructor(query, { onAdded = () => {}, onResize = () => {} } = {}) {
+      Object.assign(this, { query, events: { onAdded, onResize }, views: new Map() });
+      this.tabs = [...query.link ? [] : [[null, 'This page']], ...TOOLS].map(([tool, name]) => {
+        const button = make('button', 'tab', name);
+        button.type = 'button';
+        button.setAttribute('role', 'tab');
+        button.addEventListener('click', () => this.select(tool));
+        return { tool, button };
+      });
+      const strip = make('div', 'tabs', ...this.tabs.map(t => t.button));
+      strip.setAttribute('role', 'tablist');
+      this.element = make('div', 'menu', strip);
+      this.select(this.tabs[0].tool);
+    }
+
+    /** Every tool is asked once, when its page is opened for the first time. */
+    select(tool) {
+      for (const t of this.tabs) t.button.setAttribute('aria-selected', t.tool === tool);
+      this.view?.element.remove();
+      if (!this.views.has(tool)) this.views.set(tool, new View(this.query, tool, this.events));
+      this.view = this.views.get(tool);
+      this.element.append(this.view.element);
+      this.events.onResize();
+    }
+
+    close() { for (const view of this.views.values()) view.close(); }
   };
 })();

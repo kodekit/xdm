@@ -20,8 +20,8 @@ final class Model {
     private var observers: [() -> Void] = []
     private var isTelling = false
 
-    func start(onShow: @escaping (Screen) -> Void, onEnd: @escaping () -> Void) {
-        line.start { news in DispatchQueue.main.async { if case .show(let screen) = news { onShow(screen) } else { self.take(news) } } } onEnd: { DispatchQueue.main.async(execute: onEnd) }
+    func start(onShow: @escaping @MainActor @Sendable (Screen) -> Void, onEnd: @escaping @MainActor @Sendable () -> Void) {
+        line.start { news in DispatchQueue.main.async { if case .show(let screen) = news { onShow(screen) } else { self.take(news) } } } onEnd: { DispatchQueue.main.async { onEnd() } }
     }
 
     private func take(_ news: News) {

@@ -16,10 +16,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
-        show(isBusy: false)
+        mark(isBusy: false)
     }
 
-    func show(isBusy: Bool) {
+    func mark(isBusy: Bool) {
         guard isBusy != self.isBusy else { return }
         self.isBusy = isBusy
         item.button?.image = Self.icon(isFilled: isBusy)

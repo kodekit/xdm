@@ -84,22 +84,38 @@ const server = http.createServer((req, res) => {
 
 // What yt-dlp would say about a page of a video site
 
+/** The other tools: Lux knows an address in two sizes, gallery-dl two pictures, and you-get nothing at all. */
+function fakeOthers() {
+  const write = (name, body) => { const file = path.join(work, name); fs.writeFileSync(file, `#!/bin/sh\necho "${name} $*" >> '${work}/others'\n${body}\n`, { mode: 0o755 }); return file; };
+  const stream = (quality, size) => `{"quality":"${quality}","parts":[{"url":"${base}/media/clip.mp4","size":${size},"ext":"mp4"}],"size":${size},"ext":"mp4"}`;
+  return {
+    XDM_LUX: write('lux', `echo '[{"site":"X x.com","title":"Lux title","type":"video","streams":{"a":${stream('720P', 7_000_000)},"b":${stream('360P', 3_000_000)}}}]'`),
+    XDM_YOUGET: write('you-get', "echo 'you-get: [error] oops, something went wrong.' >&2; exit 1"),
+    XDM_GALLERYDL: write('gallery-dl', `
+      case "$*" in *--resolve-json*) echo '[2, {"title": "Pictures"}]'; for n in 1 2; do echo '[3, "${base}/media/clip.mp4", {"filename": "one '$n'", "extension": "mp4", "filesize": 5000}]'; done;; esac`),
+  };
+}
+const others = () => fs.existsSync(path.join(work, 'others')) ? fs.readFileSync(path.join(work, 'others'), 'utf8').trim().split('\n') : [];
+
 function fakeYTDLP() {
   const file = path.join(work, 'yt-dlp');
   fs.writeFileSync(file, `#!/bin/sh
 for a in "$@"; do last="$a"; done
 echo "$last" >> '${work}/looked-up'
+previous=; before=
+for a in "$@"; do [ "$before" = --print-to-file ] && echo '{}' > "$a"; before="$previous"; previous="$a"; done
 case "$last" in *QUICK*) for i in 1 2 3 4 5 6 7 8 9; do [ -e '${work}/chosen' ] || sleep 1; done;; esac
 case "$last" in *broken*) echo 'ERROR: [x] 1: Unable to extract data' >&2; exit 1;; esac
 case "$last" in *private*) echo 'ERROR: [x] 1: This video is private. Sign in to see it' >&2; exit 1;; esac
 sed "s|LINK|$last|" '${work}/answer.json'
 `, { mode: 0o755 });
   const f = (id, w, h, more) => ({ format_id: id, ext: 'mp4', protocol: 'https', url: `${base}/media/video.mp4`, vcodec: 'avc1.640028', acodec: 'none', width: w, height: h, filesize: 12_300_000 * h / 720, fps: 30, ...more });
-  fs.writeFileSync(path.join(work, 'answer.json'), JSON.stringify({
-    title: 'Video of the page', webpage_url: 'LINK', duration: 6,
+  const info = { title: 'Video of the page', webpage_url: 'LINK', duration: 6 };
+  fs.writeFileSync(path.join(work, 'answer.json'), 'XDM\x01' + JSON.stringify({ // the line that XDM asks for, see YTDLP.swift
+    info, about: null, picture: null,
     formats: [{ ...f('140', null, null), ext: 'm4a', url: `${base}/media/audio.m4a`, vcodec: 'none', acodec: 'mp4a.40.2', tbr: 128, filesize: 1_234_000 },
       f('134', 640, 360), f('136', 1280, 720), f('299', 1920, 1080, { fps: 60 }), f('303', 1920, 1080, { fps: 60, vcodec: 'vp9', ext: 'webm' })],
-  }));
+  }) + '\n');
   return file;
 }
 const lookedUp = () => fs.existsSync(path.join(work, 'looked-up')) ? fs.readFileSync(path.join(work, 'looked-up'), 'utf8').trim().split('\n') : [];
@@ -118,7 +134,7 @@ const tests = {
     const p = await open('/hls');
     await openMenu(p);
     await find(p, 'row', '1080p');
-    assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]), ['1080p', '720p', '360p', 'M4A', 'MP3', 'Search'], 'the single version is not listed again');
+    assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]), ['1080p', '720p', '360p', 'M4A', 'MP3', '4'], 'the single version is not listed again');
     await find(p, 'title', 'A lesson');
     await shot(p, 'menu-stream');
     await click(p, await find(p, 'row', '720p'));
@@ -177,7 +193,7 @@ const tests = {
     await openMenu(p);
     await find(p, 'row', '1080p');
     const list = await rows(p), titles = (await inspect(p)).filter(e => e.class === 'title');
-    assert.deepEqual(list.map(r => r.replace(/ [\d.]+ KB/, '')), ['1080p MP4', '720p MP4', '90p WEBM', 'Search the page with yt-dlp']); // the one that plays is measured
+    assert.deepEqual(list.map(r => r.replace(/ [\d.]+ KB/, '')), ['1080p MP4', '720p MP4', '90p WEBM']); // the one that plays is measured
     assert.equal(titles.length, 1);
     await shot(p, 'menu-files');
     await click(p, await find(p, 'row', '720p'));
@@ -200,7 +216,7 @@ const tests = {
       await p.mouse.move(215, 222);
       await click(p, await find(p, 'pill'));
       await find(p, 'row', '90p MP4');
-      await click(p, await find(p, 'row', 'Search the page'));
+      await click(p, await find(p, 'tab', 'yt-dlp'));
       await find(p, 'row', '1080p');
       assert.equal(lookedUp().at(-1), base + searched);
       assert.equal(seen.findLast(r => r.path === '/media/clip.mp4' && !r.headers['sec-fetch-mode']).headers.referer, base + searched);
@@ -232,11 +248,73 @@ const tests = {
       <a href="/watch?v=OTHERvideo1">next</a></ytd-app>`);
     await openMenu(p);
     await find(p, 'row', '1080p60');
-    assert.deepEqual(await rows(p), ['1080p60 MP4 · H.264 + AAC 19.7 MB', '720p MP4 · H.264 + AAC 13.5 MB', '360p MP4 · H.264 + AAC 7.4 MB', 'M4A 1.2 MB', 'MP3 ≈ 143 KB', '1 more encoding…']);
+    assert.deepEqual(await rows(p), ['1080p60 MP4 · H.264 + AAC 19.7 MB', '720p MP4 · H.264 + AAC 13.5 MB', '360p MP4 · H.264 + AAC 7.4 MB', 'M4A AAC 1.2 MB', 'MP3 ≈ 143 KB',
+      '1 more encoding…', '5 original formats, as the site has them…']);
     await shot(p, 'menu-youtube');
     assert.equal(lookedUp().at(-1), 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
     await click(p, await find(p, 'row', '1 more encoding'));
     await find(p, 'row', 'VP9');
+    await click(p, await find(p, 'row', '5 original formats'));
+    const sound = await until('the original sound', async () => (await rows(p)).find(r => r.startsWith('AAC M4A · 128 kbit/s')));
+    assert.match(sound, /1.2 MB/);
+    await find(p, 'row', 'no sound');
+    await shot(p, 'menu-everything');
+  },
+  async 'every tool shows what it offers'(open) {
+    const p = await open('https://www.youtube.com/watch?v=TOOLSvideo1', video(`src="${base}/media/clip.mp4"`));
+    await openMenu(p);
+    await find(p, 'row', '1080p60');
+    const before = others().length;
+    await click(p, await find(p, 'tab', 'Lux'));
+    await find(p, 'row', '720p');
+    assert.match(others().at(-1), /^lux -j https:\/\/www.youtube.com\/watch\?v=TOOLSvideo1$/);
+    assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]).slice(0, 2), ['720p', '360p']);
+    await shot(p, 'menu-lux');
+    await click(p, await find(p, 'tab', 'gallery-dl'));
+    await find(p, 'row', 'All 2 files');
+    await find(p, 'row', 'one 2');
+    await click(p, await find(p, 'tab', 'you-get'));
+    await find(p, 'error');
+    await find(p, 'note', 'Another tool above');
+    await click(p, await find(p, 'tab', 'yt-dlp'));
+    await find(p, 'row', '1080p60');
+    assert.equal(lookedUp().filter(l => l.includes('TOOLSvideo1')).length, 1, 'nothing is asked twice');
+    assert.equal(others().length, before + 3);
+    await click(p, await find(p, 'tab', 'Lux'));
+    await click(p, await find(p, 'row', '360p'));
+    await find(p, 'row', 'Added to XDM');
+    assert.deepEqual(fs.readFileSync(await arrived('Lux title.mp4')), fs.readFileSync(path.join(media, 'clip.mp4')));
+  },
+  async 'qualities are there before the click'(open) {
+    await background.evaluate(() => chrome.storage.local.set({ ahead: true }));
+    try {
+      const p = await open('https://www.youtube.com/watch?v=AHEADvideo1', video(`src="${base}/media/clip.mp4"`));
+      const box = await p.locator('video').boundingBox();
+      await p.mouse.move(box.x + 100, box.y + 100);
+      await p.mouse.move(box.x + 140, box.y + 120, { steps: 4 });
+      await find(p, 'pill', '1080p60');
+      await shot(p, 'button-ready');
+      assert.equal(lookedUp().at(-1), 'https://www.youtube.com/watch?v=AHEADvideo1');
+      const start = Date.now();
+      await openMenu(p);
+      await find(p, 'row', '720p');
+      console.log(`      the list came ${Date.now() - start} ms after the pointer set out for the button`);
+      assert.equal(lookedUp().filter(l => l.includes('AHEADvideo1')).length, 1);
+      // On an unknown site only what the page itself loads is looked at.
+      const q = await open('/hls'), count = lookedUp().length;
+      await sleep(300);
+      await q.mouse.move(200, 200);
+      await q.mouse.move(240, 220, { steps: 4 });
+      await find(q, 'pill', '1080p');
+      assert.equal(lookedUp().length, count);
+      await background.evaluate(() => chrome.storage.local.set({ ahead: false }));
+      const r = await open('https://www.youtube.com/watch?v=NEVERvideo1', video(`src="${base}/media/clip.mp4"`));
+      await r.mouse.move(box.x + 100, box.y + 100);
+      await r.mouse.move(box.x + 140, box.y + 120, { steps: 4 });
+      await find(r, 'pill');
+      await sleep(900);
+      assert.equal(lookedUp().length, count, 'not if it is switched off');
+    } finally { await background.evaluate(() => chrome.storage.local.set({ ahead: false })); }
   },
   async 'YouTube preview on the home page'(open) {
     const p = await open('https://www.youtube.com/', `<ytd-video-preview><a href="/watch?v=PREVIEWvid1">x</a><div id="inline-preview-player">${video(`src="${base}/media/clip.mp4"`)}</div></ytd-video-preview>`);
@@ -283,7 +361,7 @@ const tests = {
     const p = await context.newPage();
     await p.goto(`chrome-extension://${ID}/popup.html`);
     assert.deepEqual(await p.evaluate(() => {
-      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), seen = [];
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }).view, seen = [];
       const look = () => seen.push([...menu.element.querySelectorAll('.title, .row, .note')].map(e => e.textContent + (e.disabled ? ' (off)' : '')).join(' | '));
       menu.close();
       menu.port = { postMessage() {}, disconnect() {} };
@@ -298,11 +376,30 @@ const tests = {
       return seen;
     }), ['AudioMP3… (off) | Video | 1080p', '✓ Added to XDMMP3 (off) | Video | 1080p', 'No. | Video | 1080p']);
   },
+  async 'progress of an installation'() {
+    const p = await context.newPage();
+    await p.goto(`chrome-extension://${ID}/popup.html`);
+    assert.deepEqual(await p.evaluate(async () => {
+      const { ask } = await import('./app.js?anew'), heard = [], listeners = {}, sent = [];
+      const port = name => ({ addListener: f => { listeners[name] = f; } });
+      chrome.runtime.connectNative = () => ({ onMessage: port('message'), onDisconnect: port('end'), postMessage: m => sent.push(m), disconnect() {} });
+      const answer = ask('look', { url: 'x' }, 500, p => heard.push(p.fraction)), { id } = sent[0];
+      for (const fraction of [0.1, 0.5, 0.9]) { await new Promise(r => setTimeout(r, 300)); listeners.message({ id, ok: true, progress: { name: 'Lux', fraction } }); }
+      await new Promise(r => setTimeout(r, 300));
+      listeners.message({ id, ok: true, media: 'done' });
+      const { media } = await answer, late = await ask('look', {}, 50).catch(error => error.kind);
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' });
+      menu.view.receive({ type: 'progress', name: 'Lux', fraction: 0.456 });
+      const text = menu.element.querySelector('.note').textContent;
+      menu.close();
+      return [heard, media, late, sent[0].progress, sent[1].progress, text];
+    }), [[0.1, 0.5, 0.9], 'done', 'timeout', true, undefined, 'Installing Lux… 45 %']);
+  },
   async 'click in the moment the list arrives'() {
     const p = await context.newPage();
     await p.goto(`chrome-extension://${ID}/popup.html`);
     const picks = (waited, pause) => p.evaluate(([waited, pause]) => {
-      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }), picked = [];
+      const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' }).view, picked = [];
       menu.close();
       menu.port = { postMessage: message => picked.push(message.pick), disconnect() {} };
       menu.asked -= waited; // instead of waiting, which would take a slow computer longer than planned
@@ -402,6 +499,18 @@ const tests = {
     assert.match(await popup.locator('#status').textContent(), /Ready|running/);
     await shot(popup, 'popup');
     await popup.getByLabel('Show the button on videos').uncheck();
+    // The sign-in for this site
+    const kept = () => { const file = path.join(home, 'sign-ins.json'); return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : []; };
+    await popup.getByLabel('Keep my sign-in for 127.0.0.1 in XDM').check();
+    await until('the sign-in', () => kept().length === 1);
+    assert.deepEqual([kept()[0].site, kept()[0].isAlways, kept()[0].cookies.map(c => `${c.name}=${c.value}`)], ['127.0.0.1', false, ['session=from-browser']]);
+    assert.match(kept()[0].userAgent, /Chrome/);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(home, 'sign-ins.json')).mode & 0o777, 0o600);
+    await popup.getByLabel('Use it for every download there').check();
+    await until('the other choice', () => kept()[0].isAlways);
+    await shot(popup, 'popup-sign-in');
+    await popup.getByLabel('Keep my sign-in for 127.0.0.1 in XDM').uncheck();
+    await until('nothing is kept', () => kept().length === 0);
     await popup.close();
     await sleep(200);
     await p.mouse.move(100, 100);
@@ -419,13 +528,14 @@ const background = { evaluate: async (...all) => (await browser.background()).ev
   base = `http://127.0.0.1:${server.address().port}`;
   for (const folder of [home, downloads]) fs.mkdirSync(folder, { recursive: true });
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), XDM_FFMPEG: ffmpeg };
+  const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), ...fakeOthers(), XDM_FFMPEG: ffmpeg };
   const app = await startApp({ bin, env, folder: downloads });
   browser = await launch({ profile, bin, env });
   context = browser.context;
   const listen = worker => worker.on('console', m => console.log(`      background: ${m.text()}`));
   listen(await browser.background());
   context.on('serviceworker', listen);
+  await background.evaluate(() => chrome.storage.local.set({ ahead: false })); // it has a test of its own
   const open = async (address, html) => {
     const p = await context.newPage();
     p.errors = [];
