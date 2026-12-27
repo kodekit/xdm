@@ -29,7 +29,7 @@ extension Lookup {
     var leadsToStream: Bool { tool == nil && (isStream || Prober.isPlaylist(url)) }
 }
 
-public enum Found: Equatable, Sendable {
+public enum Found: Codable, Equatable, Sendable {
     case file(HTTPDownload.Info)
     case media(MediaInfo)
 }
@@ -66,6 +66,9 @@ public actor Prober {
         public var channel = Tool.Channel.stable
         /// The user's own options for each tool. Some decide whether a page can be read at all.
         public var arguments: [Tool: [String]] = [:]
+        /// Nobody has asked for this yet, so it must not cost much: nothing is installed for it, and a sign-in is only
+        /// used on sites that have needed it before.
+        public var isAhead = false
         public init() {}
     }
 
@@ -85,7 +88,7 @@ public actor Prober {
     private let folder: URL
     let toolbox: Toolbox
     private var recent: [Question: String] = [:]
-    private var running: [Question: Task<Details, Error>] = [:]
+    private var running: [Question: (task: Task<Details, Error>, isAhead: Bool)] = [:]
     /// Sites that turned out to need the browser session.
     private var privateSites: Set<String> = []
 
@@ -109,20 +112,23 @@ public actor Prober {
     func media(_ lookup: Lookup, options: Options = Options(), fresh: Bool = false) async throws -> Details {
         let question = Question(lookup, options)
         if !fresh, let token = recent[question], let known = details(token), known.created > Date().addingTimeInterval(-600) { return known }
-        let task = running[question] ?? Task { [self] in
+        let before = running[question], task = before?.task ?? Task { [self] in
             defer { running[question] = nil }
             let details = lookup.leadsToStream ? try await stream(lookup, options) : try await page(lookup, options)
             try? Paths.writePrivate(JSONEncoder().encode(details), to: file(details.info.token))
             recent[question] = details.info.token
             return details
         }
-        running[question] = task
-        return try await task.wait()
+        running[question] = (task, before?.isAhead ?? options.isAhead)
+        do { return try await task.wait() } catch where before?.isAhead == true && !options.isAhead && !Task.isCancelled {
+            // It may only have failed because nobody was waiting for it.
+            return try await media(lookup, options: options, fresh: fresh)
+        }
     }
 
     /// Ends all lookups, and with them the programs they started.
     func stop() async {
-        running.values.forEach { $0.cancel() }
+        running.values.forEach { $0.task.cancel() }
         await toolbox.stop()
     }
 
@@ -224,6 +230,7 @@ public actor Prober {
         let tool = lookup.tool ?? .ytdlp, site = lookup.url.host?.lowercased() ?? "", saved = SignIns.entry(for: lookup.url)
         let session = CookieJar(saved?.cookies ?? []).merging(options.usesSession || saved != nil ? lookup.context.jar : CookieJar())
         var isSignedIn = !session.isEmpty && (saved?.isAlways == true || privateSites.contains(site))
+        if options.isAhead, !toolbox.has(tool) { throw XDMError(.missingTool, "\(tool.name) is not installed yet.") }
         while true {
             let errand = Errand(tool, from: toolbox, for: lookup, session: isSignedIn ? session : nil, options), token = UUID().uuidString
             do {
@@ -240,7 +247,7 @@ public actor Prober {
                         : FormatPicker(formats: details.formats, duration: details.info.duration, preference: options.preference).qualities()
                 }
                 return details
-            } catch let error as XDMError where error.kind == .needsLogin && !session.isEmpty && !isSignedIn {
+            } catch let error as XDMError where error.kind == .needsLogin && !session.isEmpty && !isSignedIn && !options.isAhead {
                 isSignedIn = true
             }
         }

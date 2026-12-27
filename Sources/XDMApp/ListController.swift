@@ -14,6 +14,8 @@ final class ListController: NSViewController {
     /// Opens the window for new links, with some text to start from.
     var onAdd: (String) -> Void = { _ in }
     var onSetUpBrowser: () -> Void = {}
+    /// The second value is true if the user is after another link.
+    var onProperties: ([Item], Bool) -> Void = { _, _ in }
 
     override func loadView() {
         table.addTableColumn(NSTableColumn(identifier: .init("download")))
@@ -83,14 +85,16 @@ final class ListController: NSViewController {
         let item = rows[row]
         cell.show(item, model.snapshot.activities[item.id])
         cell.onButton = { [weak self] in self?.pressedButton(of: item.id) }
+        cell.onProperties = { [weak self] in if let item = self?.rows.first(where: { $0.id == item.id }) { self?.onProperties([item], false) } }
     }
 
     private func pressedButton(of id: UUID) {
         guard let item = rows.first(where: { $0.id == id }) else { return }
         switch item.state {
         case .completed: reveal([item])
-        case .paused, .failed: Task { await model.manager.resume([id]) }
-        default: Task { await model.manager.pause([id]) }
+        case .failed where item.needsLink: onProperties([item], true)
+        case .paused, .failed: model.send(.resume([id]))
+        default: model.send(.pause([id]))
         }
     }
 
@@ -127,7 +131,7 @@ extension ListController: NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         let item = rows[row]
         if let file = item.file, FileManager.default.fileExists(atPath: file.path) { return file as NSURL }
-        return item.url.scheme == "data" ? nil : item.url as NSURL
+        return item.link as NSURL?
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
@@ -169,8 +173,11 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         case #selector(pauseSelected(_:)): return items.contains { $0.state.isActive || $0.state == .queued }
         case #selector(openSelected(_:)), #selector(revealSelected(_:)), #selector(trashSelected(_:)): return items.contains { $0.file != nil }
         case #selector(restartSelected(_:)): return items.contains { [.completed, .failed].contains($0.state) }
-        case #selector(removeSelected(_:)), #selector(copy(_:)): return !items.isEmpty
-        case #selector(openPage(_:)): return items.count == 1 && (items[0].page != nil || items[0].url.scheme != "data")
+        case #selector(removeSelected(_:)), #selector(showProperties(_:)): return !items.isEmpty
+        case #selector(copy(_:)): return items.contains { $0.link != nil }
+        case #selector(openPage(_:)): return items.count == 1 && items[0].site != nil
+        case #selector(fetchLink(_:)): return items.count == 1 && items[0].state.isUnfinished && items[0].site != nil
+        case #selector(convertSelected(_:)): return items.contains(where: \.isConvertible)
         case #selector(resumeAll(_:)): return all.contains { [.paused, .failed].contains($0.state) }
         case #selector(pauseAll(_:)): return all.contains { $0.state.isActive || $0.state == .queued }
         case #selector(clearFinished(_:)): return all.contains { $0.state == .completed }
@@ -181,29 +188,46 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
     func contextMenu() -> NSMenu {
         let menu = NSMenu()
         for (title, action) in [
-            ("Open", #selector(openSelected(_:))), ("Show in Finder", #selector(revealSelected(_:))), ("", nil),
+            ("Open", #selector(openSelected(_:))), ("Show in Finder", #selector(revealSelected(_:))), ("Convert To", nil), ("", nil),
             ("Resume", #selector(resumeSelected(_:))), ("Pause", #selector(pauseSelected(_:))), ("Download Again", #selector(restartSelected(_:))), ("", nil),
-            ("Copy Link", #selector(copy(_:))), ("Open Web Page", #selector(openPage(_:))), ("", nil),
-            ("Remove from List", #selector(removeSelected(_:))), ("Move File to Trash", #selector(trashSelected(_:))),
+            ("Copy Link", #selector(copy(_:))), ("Open Web Page", #selector(openPage(_:))), ("Get New Link from Web Page", #selector(fetchLink(_:))), ("", nil),
+            ("Remove from List", #selector(removeSelected(_:))), ("Move File to Trash", #selector(trashSelected(_:))), ("", nil),
+            ("Properties", #selector(showProperties(_:))),
         ] as [(String, Selector?)] {
-            let item = action == nil ? NSMenuItem.separator() : NSMenuItem(title: title, action: action, keyEquivalent: "")
+            let item = title.isEmpty ? NSMenuItem.separator() : NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
+            if action == nil, !title.isEmpty { item.submenu = conversionMenu() }
             menu.addItem(item)
         }
+        return menu
+    }
+
+    /// Filled when it opens, because what makes sense depends on the selection.
+    func conversionMenu() -> NSMenu {
+        let menu = NSMenu(title: "Convert To")
+        menu.delegate = self
         return menu
     }
 
     @objc func addDownload(_ sender: Any?) { onAdd("") }
     @objc func paste(_ sender: Any?) { onAdd(Links.find(in: NSPasteboard.general.string(forType: .string) ?? "").map(\.absoluteString).joined(separator: "\n")) }
 
-    @objc func resumeSelected(_ sender: Any?) { let ids = selection.map(\.id); Task { await model.manager.resume(ids) } }
-    @objc func pauseSelected(_ sender: Any?) { let ids = selection.map(\.id); Task { await model.manager.pause(ids) } }
-    @objc func resumeAll(_ sender: Any?) { let ids = model.snapshot.items.reversed().map(\.id); Task { await model.manager.resume(ids) } }
-    @objc func pauseAll(_ sender: Any?) { let ids = model.snapshot.items.map(\.id); Task { await model.manager.pause(ids) } }
-    @objc func clearFinished(_ sender: Any?) { Task { await model.manager.clearFinished() } }
-    @objc func restartSelected(_ sender: Any?) {
-        let ids = selection.map(\.id)
-        Task { for id in ids { await model.manager.restart(id) } }
+    @objc func resumeSelected(_ sender: Any?) { model.send(.resume(selection.map(\.id))) }
+    @objc func pauseSelected(_ sender: Any?) { model.send(.pause(selection.map(\.id))) }
+    @objc func resumeAll(_ sender: Any?) { model.send(.resume(model.snapshot.items.reversed().map(\.id))) }
+    @objc func pauseAll(_ sender: Any?) { model.send(.pause(model.snapshot.items.map(\.id))) }
+    @objc func clearFinished(_ sender: Any?) { model.send(.clearFinished) }
+    @objc func restartSelected(_ sender: Any?) { model.send(.restart(selection.map(\.id))) }
+    @objc func showProperties(_ sender: Any?) { onProperties(selection, false) }
+    @objc func convertSelected(_ sender: Any?) {
+        guard let format = (sender as? NSMenuItem)?.representedObject as? String, let conversion = Conversion(rawValue: format) else { return }
+        model.send(.convert(selection.filter { $0.isConvertible && existing($0) != nil }.map(\.id), conversion))
+    }
+    /// What starts on the page next goes on with this download.
+    @objc func fetchLink(_ sender: Any?) {
+        guard let item = selection.first, let page = item.site else { return }
+        model.send(.awaitLink(item.id))
+        NSWorkspace.shared.open(page)
     }
 
     @objc func openOrResume(_ sender: Any?) { if selection.contains(where: { $0.file != nil }) { openSelected(nil) } else { resumeSelected(nil) } }
@@ -211,10 +235,10 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         for item in selection { if let file = existing(item) { NSWorkspace.shared.open(file) } }
     }
     @objc func revealSelected(_ sender: Any?) { reveal(selection) }
-    @objc func openPage(_ sender: Any?) { if let item = selection.first, item.url.scheme != "data" || item.page != nil { NSWorkspace.shared.open(item.page ?? item.url) } }
+    @objc func openPage(_ sender: Any?) { if let page = selection.first?.site { NSWorkspace.shared.open(page) } }
     @objc func copy(_ sender: Any?) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(selection.map { ($0.url.scheme == "data" ? $0.page ?? $0.url : $0.url).absoluteString }.joined(separator: "\n"), forType: .string)
+        NSPasteboard.general.setString(selection.compactMap { $0.link?.absoluteString }.joined(separator: "\n"), forType: .string)
     }
 
     @objc func removeSelected(_ sender: Any?) {
@@ -225,7 +249,7 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
                 "The part that has already arrived will be deleted.", buttons: ["Remove", "Cancel"])
             .beginSheetModal(for: window) { [weak self] in if $0 == .alertFirstButtonReturn { self?.remove(items) } }
     }
-    private func remove(_ items: [Item]) { Task { await model.manager.remove(items.map(\.id)) } }
+    private func remove(_ items: [Item]) { model.send(.remove(items.map(\.id))) }
 
     @objc func trashSelected(_ sender: Any?) {
         let items = selection.filter { $0.file != nil }
@@ -246,6 +270,33 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         NSAlert("“\(file.lastPathComponent)” is no longer there", "It was moved, renamed or deleted. Choose Download Again to get it back.").runModal()
         return nil
     }
+}
+
+extension ListController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let files = selection.filter(\.isConvertible).compactMap(\.file)
+        // A video can become everything that a sound file can.
+        guard let file = files.first(where: { XDMCore.Category(filename: $0.lastPathComponent) == .video }) ?? files.first else {
+            return menu.addItem(NSMenuItem(title: "Choose a Finished Video or Sound File", action: nil, keyEquivalent: ""))
+        }
+        for (group, formats) in Conversion.choices(for: file) {
+            if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+            menu.addItem(NSMenuItem(title: group.name, action: nil, keyEquivalent: ""))
+            for format in formats {
+                let item = NSMenuItem(title: format.name, action: #selector(convertSelected(_:)), keyEquivalent: "")
+                (item.target, item.representedObject, item.indentationLevel) = (self, format.rawValue, 1)
+                menu.addItem(item)
+            }
+        }
+    }
+}
+
+extension Item {
+    /// What to copy as its link. Some streams only exist inside their page, and a file made here has no address at all.
+    fileprivate var link: URL? { ["http", "https"].contains(url.scheme?.lowercased() ?? "") ? url : site }
+    /// Trying again would not help.
+    var needsLink: Bool { state == .failed && errorKind == .expired && source == .file }
 }
 
 /// Selects the row under a right-click, and passes keys on.

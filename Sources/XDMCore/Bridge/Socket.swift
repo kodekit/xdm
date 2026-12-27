@@ -77,7 +77,8 @@ enum Frame {
 /// The socket through which the browser extension (by way of `xdm-host`) and the command line reach the app.
 /// It lives in a folder only the user can open.
 public final class BridgeServer: @unchecked Sendable {
-    public typealias Handler = @Sendable (BridgeRequest) async -> BridgeReply
+    /// Returns the answer. What is passed to the function goes to the client ahead of it.
+    public typealias Handler = @Sendable (BridgeRequest, @escaping @Sendable (BridgeReply) -> Void) async -> BridgeReply
 
     private final class Client: @unchecked Sendable {
         let fd: Int32
@@ -151,7 +152,7 @@ public final class BridgeServer: @unchecked Sendable {
         while let data = Frame.read(from: client.fd) {
             do {
                 let request = try JSONDecoder().decode(BridgeRequest.self, from: data)
-                Task { [handler] in client.send(await handler(request)) }
+                Task { [handler] in client.send(await handler(request) { client.send($0) }) }
             } catch {
                 let id = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? Int
                 client.send(.failure(XDMError(.invalid, "The app does not understand this request. The extension or the app may need an update."), id: id))

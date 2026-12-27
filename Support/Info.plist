@@ -12,6 +12,8 @@
 	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
 	<key>CFBundleVersion</key><string>@VERSION@</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+	<!-- What is always there has no icon in the Dock. The program with the windows brings one along. -->
+	<key>LSUIElement</key><true/>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>

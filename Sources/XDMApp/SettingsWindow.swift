@@ -4,14 +4,13 @@ import XDMCore
 
 @MainActor
 final class SettingsWindow: NSWindowController {
-    enum Tab: Int { case general, downloads, videos, browser }
     private let tabs: NSTabViewController
 
     init() {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
-        let panes: [(String, String, Pane)] = [("General", "gearshape", GeneralPane()), ("Downloads", "arrow.down.circle", DownloadsPane()),
-                                               ("Videos", "film", VideosPane()), ("Browser", "globe", BrowserPane())]
+        let panes: [(String, String, Pane)] = [("General", "gearshape", GeneralPane()), ("Downloads", "arrow.down.circle", DownloadsPane()), ("Tools", "wrench.and.screwdriver", ToolsPane()),
+                                               ("Sign-ins", "person.badge.key", SignInsPane()), ("Browser", "globe", BrowserPane())]
         for (title, symbol, pane) in panes {
             pane.title = title
             let item = NSTabViewItem(viewController: pane)
@@ -29,7 +28,7 @@ final class SettingsWindow: NSWindowController {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func select(_ tab: Tab) { tabs.selectedTabViewItemIndex = tab.rawValue }
+    func select(_ page: Screen.Page) { tabs.selectedTabViewItemIndex = [.general, .downloads, .tools, .signIns, .browser].firstIndex(of: page) ?? 0 }
 }
 
 /// One page of the settings: labels on the left, controls on the right.
@@ -159,50 +158,217 @@ final class DownloadsPane: Pane, NSTextFieldDelegate {
     }
 }
 
+/// What reads the websites and converts files, where each of them is up to, and the options for them.
 @MainActor
-final class VideosPane: Pane, NSTextFieldDelegate {
-    private let version = NSTextField(labelWithString: ""), options = NSTextField(string: ""), update = NSButton(title: "Update Now", target: nil, action: nil)
+final class ToolsPane: Pane, NSTextFieldDelegate {
+    private struct Line { let state: NSTextField, act: NSButton, remove: NSButton }
+    private var lines: [Package: Line] = [:]
+    private let options = NSTextField(string: ""), which = NSPopUpButton()
+    private var tool: Tool { Tool.allCases[max(0, which.indexOfSelectedItem)] }
 
     override func build() {
         let now = model.settings, model = model
-        let preferences: [(String, Preference)] = [("H.264, which plays on every Mac", .compatible), ("Best picture for its size (VP9, AV1)", .efficient)]
-        row("Offer first:", choice(preferences, now.preference) { p in model.change { $0.preference = p } })
-        row("Private videos:", checkbox("Use the browser's sign-in when a site asks for one", now.usesBrowserSession) { on in model.change { $0.usesBrowserSession = on } })
-
-        update.whenUsed { model.updateTool(force: true) }
-        version.lineBreakMode = .byTruncatingTail
-        version.widthAnchor.constraint(lessThanOrEqualToConstant: 290).isActive = true
-        let tool = NSStackView(views: [version, update])
-        tool.alignment = .firstBaseline
-        row("yt-dlp:", tool)
-        row("", checkbox("Keep it up to date", now.updatesTools) { on in model.change { $0.updatesTools = on } })
-        let channels: [(String, Tool.Channel)] = [("Stable versions", .stable), ("Nightly versions, with the latest fixes", .nightly)]
+        for package in Package.allCases {
+            let state = NSTextField(labelWithString: ""), act = NSButton(title: "Install", target: nil, action: nil)
+            let remove = NSButton(image: .symbol("trash", "Remove \(package.name)"), target: nil, action: nil)
+            for button in [act, remove] { button.controlSize = .small }
+            state.lineBreakMode = .byTruncatingTail
+            act.setAccessibilityLabel("Install or update \(package.name)")
+            act.whenUsed { [weak self] in model.tend(to: package, self?.isThere[package] == true ? .update(package) : .install(package)) }
+            remove.whenUsed { model.tend(to: package, .uninstall(package)) }
+            remove.toolTip = "Remove. It comes back when it is needed."
+            let line = NSStackView(views: [state, act, remove])
+            line.alignment = .firstBaseline
+            state.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            state.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            line.widthAnchor.constraint(equalToConstant: 390).isActive = true
+            lines[package] = Line(state: state, act: act, remove: remove)
+            row(package.name + ":", line)
+        }
+        row("", text("XDM fetches each of them from its makers when it is needed for the first time.", isNote: true))
+        row("Updates:", checkbox("Keep them up to date", now.updatesTools) { on in model.change { $0.updatesTools = on } })
+        let channels: [(String, Tool.Channel)] = [("Stable versions of yt-dlp", .stable), ("Nightly versions of yt-dlp, with the latest fixes", .nightly)]
         row("", choice(channels, now.ytdlpChannel) { channel in
             model.change { $0.ytdlpChannel = channel }
-            model.updateTool(force: true)
+            model.tend(to: .ytdlp, .update(.ytdlp))
         })
-        options.stringValue = now.options[.ytdlp] ?? ""
-        options.placeholderString = "--embed-metadata --write-subs"
+        let preferences: [(String, Preference)] = [("H.264, which plays on every Mac", .compatible), ("Best picture for its size (VP9, AV1)", .efficient)]
+        row("Offer first:", choice(preferences, now.preference) { p in model.change { $0.preference = p } })
+
+        which.addItems(withTitles: Tool.allCases.map(\.name))
+        which.setAccessibilityLabel("Tool")
+        which.whenUsed { [weak self] in self?.showOptions() }
         options.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        options.widthAnchor.constraint(equalToConstant: 390).isActive = true
         options.delegate = self
-        row("yt-dlp options:", options)
-        row("", text("Added to every video. yt-dlp then does the downloading itself, without XDM's parallel connections.", isNote: true))
+        options.setAccessibilityLabel("Options")
+        let line = NSStackView(views: [which, options])
+        line.alignment = .firstBaseline
+        line.widthAnchor.constraint(equalToConstant: 390).isActive = true
+        row("Options:", line)
+        row("", text("Used for every download with this tool, which then does the downloading itself, without XDM's parallel connections.", isNote: true))
+        let config = NSButton(title: "Edit gallery-dl Configuration…", target: nil, action: nil).whenUsed { Self.editConfiguration() }
+        config.controlSize = .small
+        row("", config)
+        showOptions()
     }
 
+    private var isThere: [Package: Bool] = [:]
     override func refresh() {
-        update.isEnabled = !model.isUpdatingTool
-        if let share = model.installing {
-            version.stringValue = "Downloading… \(Int(share * 100)) %"
-        } else {
-            version.stringValue = model.isUpdatingTool ? "Checking…" : model.toolError ?? Toolbox.shared.version(of: .ytdlp) ?? "Not installed yet"
+        for (package, line) in lines {
+            let version = Toolbox.shared.version(of: package), isBusy = model.busy.contains(package) || model.installing[package] != nil
+            isThere[package] = version != nil
+            var text = version.map { [$0, Toolbox.shared.size(of: package).map(Format.bytes)].compactMap { $0 }.joined(separator: " · ") } ?? "Not installed. " + package.summary
+            if let share = model.installing[package] { text = "Installing… \(Int(share * 100)) %" } else if isBusy { text = "Checking…" } else if let problem = model.problems[package] { text = problem }
+            if line.state.stringValue != text { (line.state.stringValue, line.state.toolTip) = (text, text + (version == nil ? "" : "\n" + package.summary)) }
+            line.state.textColor = model.problems[package] != nil && !isBusy ? .systemRed : version == nil ? .secondaryLabelColor : .labelColor
+            let title = version == nil ? "Install" : "Update"
+            if line.act.title != title { line.act.title = title }
+            line.act.isEnabled = !isBusy
+            // Python and PhantomJS never change.
+            line.act.isHidden = version != nil && [.python, .phantomjs].contains(package)
+            // Without yt-dlp and what runs it XDM would only fetch them again.
+            line.remove.isHidden = version == nil || [.python, .ytdlp].contains(package)
+            line.remove.isEnabled = !isBusy
         }
-        version.toolTip = version.stringValue
     }
 
-    func controlTextDidEndEditing(_ notification: Notification) {
+    private func showOptions() {
+        save()
+        shown = tool
+        (options.stringValue, options.placeholderString) = (model.settings.options[tool] ?? "", tool.sample)
+    }
+    /// Whose options the field holds.
+    private var shown: Tool?
+    private func save() {
         let text = options.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.settings.options[.ytdlp] ?? "" != text { model.change { $0.options[.ytdlp] = text.isEmpty ? nil : text } }
+        if let shown, model.settings.options[shown] ?? "" != text { model.change { $0.options[shown] = text.isEmpty ? nil : text } }
+    }
+    func controlTextDidEndEditing(_ notification: Notification) { save() }
+
+    /// Opens gallery-dl's own settings, for everything that its options cannot say.
+    private static func editConfiguration() {
+        let file = GalleryDL.config
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try? Data("""
+                {
+                    "#": "All settings are described at https://gdl-org.github.io/docs/configuration.html",
+                    "extractor": {
+                    }
+                }
+
+                """.utf8).write(to: file)
+        }
+        let editor = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
+        guard let editor else { return NSWorkspace.shared.activateFileViewerSelecting([file]) }
+        NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
+
+/// The accounts XDM may use, one for each site.
+@MainActor
+final class SignInsPane: Pane, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = NSTableView(), remove = NSButton(title: "Remove", target: nil, action: nil)
+    private var entries: [SignIns.Entry] = []
+
+    override func build() {
+        let now = model.settings, model = model
+        row("Browser:", checkbox("Use its sign-in when a site asks for one", now.usesBrowserSession) { on in model.change { $0.usesBrowserSession = on } })
+        row("", text("For downloads that start in the browser. XDM then keeps nothing.", isNote: true))
+        for (id, title, width) in [("site", "Site", 130), ("cookies", "Cookies", 60), ("saved", "Saved", 100), ("always", "Use Always", 74)] as [(String, String, CGFloat)] {
+            let column = NSTableColumn(identifier: .init(id))
+            (column.title, column.width) = (title, width)
+            table.addTableColumn(column)
+        }
+        (table.dataSource, table.delegate, table.usesAlternatingRowBackgroundColors) = (self, self, true)
+        table.setAccessibilityLabel("Sign-ins")
+        let scroll = NSScrollView()
+        (scroll.documentView, scroll.borderType, scroll.hasVerticalScroller) = (table, .bezelBorder, true)
+        NSLayoutConstraint.activate([scroll.widthAnchor.constraint(equalToConstant: 390), scroll.heightAnchor.constraint(equalToConstant: 150)])
+        row("Kept by XDM:", scroll)
+        remove.whenUsed { [weak self] in self?.removeSelected() }
+        row("", NSStackView(views: [NSButton(title: "Add…", target: nil, action: nil).whenUsed { [weak self] in self?.add() }, remove]))
+        row("", text("The easy way: open the site in your browser, click the XDM button in its toolbar, and turn on “Keep my sign-in”. All four tools then use it, also for links you paste here. "
+                     + "It stays on this Mac, in a file only you can read. Anyone who has these cookies can use your account.", isNote: true))
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reload()
+    }
+    override func refresh() { if view.window != nil { reload() } }
+    private func reload() {
+        let new = SignIns.all
+        if new != entries || table.numberOfRows != new.count {
+            entries = new
+            table.reloadData()
+        }
+        remove.isEnabled = table.selectedRow >= 0
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
+    func tableViewSelectionDidChange(_ notification: Notification) { remove.isEnabled = table.selectedRow >= 0 }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let entry = entries[row]
+        switch tableColumn?.identifier.rawValue {
+        case "always":
+            return checkbox("", entry.isAlways) { [weak self] on in
+                var entry = entry
+                entry.isAlways = on
+                self?.keep(entry)
+            }
+        case "cookies": return NSTextField(labelWithString: "\(entry.cookies.count)")
+        case "saved":
+            let label = NSTextField(labelWithString: entry.saved.formatted(date: .abbreviated, time: .omitted))
+            label.toolTip = entry.expires.map { "Lasts until \($0.formatted(date: .abbreviated, time: .omitted)) at most" }
+            return label
+        default:
+            let label = NSTextField(labelWithString: entry.site)
+            label.toolTip = entry.userAgent == nil ? "Pasted" : "From the browser"
+            return label
+        }
+    }
+
+    private func keep(_ entry: SignIns.Entry) {
+        do { try SignIns.save(entry) } catch { NSApp.presentError(error) }
+        reload()
+    }
+    private func removeSelected() {
+        guard entries.indices.contains(table.selectedRow) else { return }
+        do { try SignIns.remove(entries[table.selectedRow].site) } catch { NSApp.presentError(error) }
+        reload()
+    }
+
+    /// Asks for a site and its cookies in whatever form the user has them.
+    private func add() {
+        guard let window = view.window else { return }
+        let site = NSTextField(string: ""), scroll = NSTextView.scrollableTextView(), text = scroll.documentView as! NSTextView
+        site.placeholderString = "instagram.com"
+        site.setAccessibilityLabel("Site")
+        text.isRichText = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.setAccessibilityLabel("Cookies")
+        scroll.borderType = .bezelBorder
+        let always = checkbox("Use it for every download from this site, not only when it asks", false) { _ in }
+        let stack = NSStackView(views: [NSTextField(labelWithString: "Site:"), site, NSTextField(labelWithString: "Cookies, as a cookies.txt file, as JSON, or as one line:"), scroll,
+                                        NSButton(title: "Choose File…", target: nil, action: nil).whenUsed {
+                                            let panel = NSOpenPanel()
+                                            if panel.runModal() == .OK, let file = panel.url, let content = try? String(contentsOf: file, encoding: .utf8) { text.string = content }
+                                        }, always])
+        (stack.orientation, stack.alignment, stack.spacing) = (.vertical, .leading, 6)
+        NSLayoutConstraint.activate([scroll.widthAnchor.constraint(equalToConstant: 380), scroll.heightAnchor.constraint(equalToConstant: 110), site.widthAnchor.constraint(equalToConstant: 380)])
+        stack.frame.size = stack.fittingSize
+        let alert = NSAlert("Add a Sign-in", "Paste the cookies that your browser has for a site.", buttons: ["Add", "Cancel"])
+        alert.accessoryView = stack
+        alert.window.initialFirstResponder = site
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn, let self else { return }
+            let typed = site.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), host = Links.find(in: typed).first?.host ?? typed
+            let name = SignIns.site(of: host), cookies = SignIns.cookies(in: text.string, for: name)
+            guard !name.isEmpty, !cookies.isEmpty else {
+                return DispatchQueue.main.async { NSAlert("There are no cookies for \(name.isEmpty ? "this site" : name) in this text", "Export them while you are signed in there, and paste all of the text.").beginSheetModal(for: window) }
+            }
+            keep(.init(site: name, cookies: cookies, isAlways: always.state == .on))
+        }
     }
 }
 
@@ -226,8 +392,8 @@ final class BrowserPane: Pane {
     }
 
     override func refresh() {
-        state.stringValue = model.lastCall == nil ? "The extension has not called yet." : "Connected ✓"
-        state.textColor = model.lastCall == nil ? .secondaryLabelColor : .systemGreen
+        state.stringValue = model.isBrowserConnected ? "Connected ✓" : "The extension has not called yet."
+        state.textColor = model.isBrowserConnected ? .systemGreen : .secondaryLabelColor
     }
 }
 

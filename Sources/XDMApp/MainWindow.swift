@@ -128,7 +128,7 @@ final class MainWindow: NSWindowController, NSToolbarDelegate {
         let snapshot = model.snapshot, active = snapshot.items.filter(\.state.isActive).count
         var parts: [String] = []
         if active > 0 { parts = ["\(active) running", Format.speed(snapshot.speed)] }
-        if let share = model.installing { parts.append("getting yt-dlp \(Int(share * 100)) %") }
+        parts += model.installing.sorted { $0.key.rawValue < $1.key.rawValue }.map { "getting \($0.key.name) \(Int($0.value * 100)) %" }
         let text = parts.filter { !$0.isEmpty }.joined(separator: " · ")
         if window.subtitle != text { window.subtitle = text }
         if window.isVisible { window.toolbar?.validateVisibleItems() }
@@ -141,6 +141,7 @@ final class MainWindow: NSWindowController, NSToolbarDelegate {
         (.init("resume"), "Resume", "play.fill", #selector(ListController.resumeSelected(_:))),
         (.init("pause"), "Pause", "pause.fill", #selector(ListController.pauseSelected(_:))),
         (.init("remove"), "Remove from List", "trash", #selector(ListController.removeSelected(_:))),
+        (.init("properties"), "Properties", "info.circle", #selector(ListController.showProperties(_:))),
     ]
     private static let search = NSToolbarItem.Identifier("search")
 

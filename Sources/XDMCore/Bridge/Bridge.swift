@@ -2,10 +2,15 @@ import Foundation
 
 /// Something the browser extension or the command line asks for.
 ///
-/// There is deliberately no way to pass yt-dlp options, a folder or a program: whatever reaches a web
-/// page's reach must not be able to run anything.
+/// There is deliberately no way to pass options for the tools, a folder or a program: whatever comes from a
+/// browser must not be able to run anything.
 public struct BridgeRequest: Codable, Sendable {
-    public enum Kind: String, Codable, Sendable { case hello, look, add, status, show }
+    public enum Kind: String, Codable, Sendable { case hello, look, add, status, show
+        /// Keeps the browser's cookies for the site of `url`. Without cookies it only asks what is kept.
+        case signIn
+        /// Forgets them.
+        case signOut
+    }
     public var type: Kind
     public var id: Int?
     public var url: URL?
@@ -31,6 +36,12 @@ public struct BridgeRequest: Codable, Sendable {
     /// Set when a download is taken over from the browser: the size it saw, or 0. The app then only
     /// agrees if it gets the same file.
     public var size: Int64?
+    /// Nobody has asked yet, the browser only wants to be prepared. Nothing is started, installed or signed in to for this.
+    public var quiet: Bool?
+    /// Send word while something is installed that takes a while.
+    public var progress: Bool?
+    /// Use the sign-in for every request instead of only when the site insists.
+    public var always: Bool?
 
     public init(_ type: Kind, id: Int? = nil, url: URL? = nil) {
         self.type = type
@@ -48,6 +59,16 @@ public struct BridgeReply: Codable, Sendable {
         public var name: String
         public var bytes: Int64?
         public var resumable: Bool
+    }
+    public struct Progress: Codable, Equatable, Sendable {
+        /// What is being installed.
+        public var name: String
+        public var fraction: Double
+    }
+    public struct SignIn: Codable, Equatable, Sendable {
+        public var site: String
+        public var isSaved: Bool
+        public var isAlways: Bool
     }
     public struct Status: Codable, Equatable, Sendable {
         public struct Row: Codable, Equatable, Sendable {
@@ -74,6 +95,9 @@ public struct BridgeReply: Codable, Sendable {
     /// The download was here already, unfinished, and goes on where it stopped.
     public var isResumed: Bool?
     public var status: Status?
+    public var signIn: SignIn?
+    /// If there is any, this is not the answer yet.
+    public var progress: Progress?
 
     public init(id: Int? = nil) { self.id = id }
 
@@ -92,13 +116,27 @@ public enum Version {
 
 extension DownloadManager {
     /// Carries out a request. `show` is left to whoever has a window to show.
-    public nonisolated func answer(_ request: BridgeRequest) async -> BridgeReply {
+    /// - Parameter send: takes messages that go ahead of the answer.
+    public nonisolated func answer(_ request: BridgeRequest, _ send: @escaping @Sendable (BridgeReply) -> Void = { _ in }) async -> BridgeReply {
         var reply = BridgeReply(id: request.id)
+        let watch = request.progress == true ? Task { [toolbox = prober.toolbox] in
+            while true {
+                try await Task.sleep(nanoseconds: 300_000_000)
+                guard let (package, done) = toolbox.installing.first else { continue }
+                var message = BridgeReply(id: request.id)
+                message.progress = .init(name: package.name, fraction: done)
+                send(message)
+            }
+        } : nil
+        defer { watch?.cancel() }
         do {
+            if [.look, .add].contains(request.type), let url = request.url, let cookies = request.cookies { try SignIns.refresh(cookies, for: url) }
             switch request.type {
             case .hello: reply.version = Version.current
             case .look:
-                switch try await prober.look(try request.lookup(), options: await settings.probing(request.tool)) {
+                var options = await settings.probing(request.tool)
+                options.isAhead = request.quiet == true
+                switch try await prober.look(try request.lookup(), options: options) {
                 case .file(let info): reply.file = .init(name: info.filename, bytes: info.total, resumable: info.resumable)
                 case .media(var info):
                     info.entries = Array(info.entries.prefix(500)) // Chrome accepts at most a megabyte
@@ -109,9 +147,25 @@ extension DownloadManager {
                 (reply.item, reply.isResumed) = await take(item, info)
             case .status: reply.status = Self.status(of: snapshot)
             case .show: break
+            case .signIn, .signOut: reply.signIn = try signIn(for: request)
             }
         } catch { return .failure(error, id: request.id) }
         return reply
+    }
+
+    private nonisolated func signIn(for request: BridgeRequest) throws -> BridgeReply.SignIn {
+        guard let host = request.url?.host else { throw XDMError(.unsupported, "This is not a web address.") }
+        let site = SignIns.site(of: host)
+        if request.type == .signOut {
+            try SignIns.remove(site)
+        } else if let sent = request.cookies {
+            let cookies = sent.filter { $0.domain == site || $0.domain.hasSuffix("." + site) }
+            guard !cookies.isEmpty else { throw XDMError(.needsLogin, "This browser has no sign-in for \(site).") }
+            let userAgent = request.headers?.first { $0.key.lowercased() == "user-agent" }?.value
+            try SignIns.save(.init(site: site, cookies: cookies, userAgent: userAgent, isAlways: request.always ?? false))
+        }
+        let entry = SignIns.all.first { $0.site == site }
+        return .init(site: site, isSaved: entry != nil, isAlways: entry?.isAlways == true)
     }
 
     private nonisolated func item(for request: BridgeRequest) async throws -> (Item, HTTPDownload.Info?) {

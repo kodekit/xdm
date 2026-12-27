@@ -89,7 +89,7 @@ final class CurlLoop: @unchecked Sendable {
     private func run() {
         guard let multi = state.with({ $0.multi }) else { return }
         var running: [UnsafeMutableRawPointer: CurlTransfer] = [:], lastUse = Clock.now
-        while emptyingPool({ step(multi, &running, &lastUse) }) {}
+        while pooled({ step(multi, &running, &lastUse) }) {}
         curl_multi_cleanup(multi)
     }
 
@@ -285,12 +285,3 @@ final class CurlTransfer: @unchecked Sendable {
 
 /// Seconds that pass evenly, whatever happens to the date.
 enum Clock { static var now: TimeInterval { ProcessInfo.processInfo.systemUptime } }
-
-/// Threads of our own do not give back temporary Objective-C objects by themselves.
-private func emptyingPool<Result>(_ body: () -> Result) -> Result {
-    #if canImport(Darwin)
-    return autoreleasepool(invoking: body)
-    #else
-    return body()
-    #endif
-}

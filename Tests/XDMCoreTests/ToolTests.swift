@@ -296,6 +296,34 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(names(""), [])
     }
 
+    func testSignInsForTypedCommands() throws {
+        XCTAssertEqual(try SignIns.arguments(for: .lux, ["https://www.instagram.com/p/1/"]).arguments, [])
+        for (site, value) in [("instagram.com", "a"), ("youtube.com", "b")] { try SignIns.save(.init(site: site, cookies: [CookieRecord(name: "s", value: value, domain: "." + site)])) }
+        for (tool, option) in [(Tool.ytdlp, "--cookies"), (.gallery, "--cookies"), (.youget, "-c")] {
+            let (arguments, file) = try SignIns.arguments(for: tool, ["x"])
+            XCTAssertEqual(arguments, [option, file!.path])
+            let text = try String(contentsOf: file!, encoding: .utf8)
+            XCTAssertTrue(text.contains("instagram.com") && text.contains("youtube.com"))
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file!.path)[.posixPermissions] as? Int, 0o600)
+        }
+        let lux = try SignIns.arguments(for: .lux, ["-i", "https://www.instagram.com/p/1/"])
+        XCTAssertEqual(try String(contentsOf: lux.file!, encoding: .utf8), "s=a")
+        XCTAssertEqual(try SignIns.arguments(for: .lux, ["https://example.com/"]).arguments, [])
+    }
+
+    /// The window for commands shows everything at once, also what comes without a new line.
+    func testLiveOutput() async throws {
+        let tool = FakeTool(scratch, .youget), seen = Locked<[(String, Date)]>([])
+        tool.answer("printf 'a'; sleep 0.3; printf 'b\\r' >&2; sleep 0.3; pwd; exit 3")
+        let command = try await Toolbox(home: scratch["tools"]).command(for: .youget)
+        let status = try await command.run(["x y", "z"], in: scratch["tools"].deletingLastPathComponent()) { data in seen.with { $0.append((String(decoding: data, as: UTF8.self), Date())) } }
+        XCTAssertEqual(status, 3)
+        XCTAssertEqual(tool.calls, ["x y z"])
+        XCTAssertEqual(seen.current.map(\.0).prefix(2), ["a", "b\r"])
+        XCTAssertGreaterThan(seen.current[1].1.timeIntervalSince(seen.current[0].1), 0.2)
+        XCTAssertTrue(seen.current.last!.0.hasSuffix(scratch["tools"].deletingLastPathComponent().lastPathComponent + "\n"))
+    }
+
     /// A saved sign-in is used when a site insists, or always if the user wants that.
     func testSavedSignInIsUsed() async throws {
         let ytdlp = FakeTool(scratch), page = URL(string: "https://www.instagram.com/p/x/")!

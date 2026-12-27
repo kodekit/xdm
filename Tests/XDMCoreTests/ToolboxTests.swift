@@ -13,7 +13,7 @@ final class FakeSources {
         // A Python that only knows how to install things and to run them.
         let python = try await Self.pack(["python/bin/python3.13": """
             #!/bin/sh
-            shift 3 # -I -X utf8
+            shift 4 # -I -u -X utf8
             index='\(scratch["pypi"].path)'
             case "$1" in
             --version) echo 'Python 3.13.18' ;;

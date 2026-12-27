@@ -1,5 +1,5 @@
 // Chrome starts this program and talks to it over standard input and output. Everything is passed on
-// unchanged to the app's socket, and back. If the app is not running, it is started first.
+// unchanged to the app's socket, and back. If the app is not running, it is started for the first real request.
 //
 // Only the C library is used, so that it starts instantly and stays under a megabyte of memory.
 
@@ -73,28 +73,75 @@ func writeAll(_ fd: Int32, _ bytes: UnsafeRawBufferPointer) -> Bool {
     return true
 }
 
-signal(SIGPIPE, SIG_IGN)
-let path = socketPath()
-var app = connectToApp(path)
-if app == nil {
+/// The next message, with its length in front. Nil if the browser has gone.
+func readFrame() -> [UInt8]? {
+    var frame: [UInt8] = []
+    func fill(_ count: Int) -> Bool {
+        let start = frame.count
+        frame += [UInt8](repeating: 0, count: count)
+        var position = start
+        while position < frame.count {
+            let n = frame.withUnsafeMutableBytes { read(0, $0.baseAddress! + position, $0.count - position) }
+            if n < 0, errno == EINTR { continue }
+            if n <= 0 { return false }
+            position += n
+        }
+        return true
+    }
+    guard fill(4) else { return nil }
+    let length = frame.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
+    return length <= 64 << 20 && fill(length) ? frame : nil
+}
+
+/// Where the text after `key` starts in a message. Quotes inside a value are escaped, so no title can look like a key.
+func value(of key: StaticString, in message: [UInt8]) -> Int? {
+    message.withUnsafeBytes { all in
+        memmem(all.baseAddress!, all.count, key.utf8Start, key.utf8CodeUnitCount).map { all.baseAddress!.distance(to: UnsafeRawPointer($0)) + key.utf8CodeUnitCount }
+    }
+}
+
+func refuse(_ message: [UInt8]?, _ reason: String) {
+    let id = message.flatMap { message in value(of: "\"id\":", in: message).map { String(decoding: message[$0...].prefix { (48...57).contains($0) }, as: UTF8.self) } } ?? ""
+    let answer = Array("{\"ok\":false,\(id.isEmpty ? "" : "\"id\":\(id),")\"error\":{\"kind\":\"unavailable\",\"message\":\"\(reason)\"}}".utf8)
+    var length = UInt32(answer.count).littleEndian
+    _ = withUnsafeBytes(of: &length) { writeAll(1, $0) }
+    _ = answer.withUnsafeBytes { writeAll(1, $0) }
+}
+
+/// Starts the app and waits until it listens.
+func appAfterStart(_ path: String) -> Int32? {
     // Several browsers may ask at the same moment, for example after logging in. Only one of them starts the app.
     let lock = open(path.dropLast("xdm.sock".count) + "launch.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    defer { if lock >= 0 { close(lock) } }
     if lock < 0 || flock(lock, LOCK_EX | LOCK_NB) == 0 { startApp() }
-    for _ in 0..<200 where app == nil {
+    for _ in 0..<200 {
         // Stop waiting if the browser has lost interest.
         var input = pollfd(fd: 0, events: 0, revents: 0)
         if poll(&input, 1, 100) > 0, input.revents & Int16(POLLHUP) != 0 { exit(0) }
-        app = connectToApp(path)
+        if let app = connectToApp(path) { return app }
     }
-    if lock >= 0 { close(lock) }
+    return nil
 }
-guard let app else {
-    let message = Array(#"{"ok":false,"error":{"kind":"unavailable","message":"XDM is not running and could not be started."}}"#.utf8)
-    var length = UInt32(message.count).littleEndian
-    _ = withUnsafeBytes(of: &length) { writeAll(1, $0) }
-    _ = message.withUnsafeBytes { writeAll(1, $0) }
-    exit(1)
+
+signal(SIGPIPE, SIG_IGN)
+let path = socketPath()
+var connection = connectToApp(path)
+while connection == nil {
+    guard let message = readFrame() else { exit(0) }
+    connection = connectToApp(path)
+    // What the browser asks just in case is no reason to start the app.
+    if connection == nil, value(of: "\"quiet\":true", in: message) != nil {
+        refuse(message, "XDM is not running.")
+        continue
+    }
+    connection = connection ?? appAfterStart(path)
+    guard let app = connection else {
+        refuse(nil, "XDM is not running and could not be started.")
+        exit(1)
+    }
+    guard message.withUnsafeBytes({ writeAll(app, $0) }) else { exit(0) }
 }
+let app = connection!
 
 var buffer = [UInt8](repeating: 0, count: 64 << 10)
 var ends = [pollfd(fd: 0, events: Int16(POLLIN), revents: 0), pollfd(fd: app, events: Int16(POLLIN), revents: 0)]

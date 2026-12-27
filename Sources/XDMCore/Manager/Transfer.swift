@@ -33,9 +33,12 @@ final class Transfer: @unchecked Sendable {
     private let report: @Sendable (Event) async -> Void
     private let parts = Locked<[Part]>([])
     private let finishing = Locked<Double?>(nil)
+    /// Both can still be changed while the download runs.
+    private let goal: Locked<(name: String?, folder: URL)>
 
     init(_ item: Item, settings: Settings, prober: Prober, limiter: RateLimiter, report: @escaping @Sendable (Event) async -> Void) {
         self.item = item
+        goal = Locked((item.name, item.folder))
         self.settings = settings
         self.prober = prober
         self.limiter = limiter
@@ -59,11 +62,13 @@ final class Transfer: @unchecked Sendable {
             await report(.finishing)
             finishing.with { $0 = 0 }
             let file = try await prober.toolbox.convert(item.url, to: format, in: work) { [finishing] done in finishing.with { $0 = done } }
-            outcome = .finished(try deliver(file, as: item.name ?? item.title, isSorted: false), note: nil)
+            outcome = .finished(try deliver(file, as: name ?? item.title, isSorted: false), note: nil)
         }
         try? FileManager.default.removeItem(at: work)
         return outcome
     }
+
+    func change(name: String?, folder: URL) { goal.with { $0 = (name, folder) } }
 
     /// Ends a live recording early and keeps it.
     func stopRecording() {
@@ -82,7 +87,7 @@ final class Transfer: @unchecked Sendable {
         do { info = try await download.run() } catch is HTTPDownload.IsWebPage {
             throw XDMError(.unsupported, "The link leads to a web page, not a file. It may need a sign-in.")
         }
-        return .finished(try deliver(Self.part(in: work), as: item.name ?? info.filename), note: nil)
+        return .finished(try deliver(Self.part(in: work), as: name ?? info.filename), note: nil)
     }
 
     /// Where a plain file grows.
@@ -153,7 +158,7 @@ final class Transfer: @unchecked Sendable {
         let info: HTTPDownload.Info
         do { info = try await download.run() } catch is HTTPDownload.IsWebPage { throw XDMError(.expired, "The server sent a web page instead of the file.") }
         let ext = format.ext.isEmpty ? (info.filename as NSString).pathExtension : format.ext
-        let base = item.name.map(Self.removingMediaExtension) ?? Filename.sanitize(format.name ?? "\(details.info.title) \(format.number ?? 1)")
+        let base = name.map(Self.removingMediaExtension) ?? Filename.sanitize(format.name ?? "\(details.info.title) \(format.number ?? 1)")
         return .finished(try deliver(Self.partFile(format, in: work), as: ext.isEmpty ? base : base + "." + ext), note: nil)
     }
 
@@ -200,14 +205,15 @@ final class Transfer: @unchecked Sendable {
     }
 
     private func finish(_ tracks: [StreamDownload.Track], _ formats: [MediaFormat], _ choice: Quality, _ details: Details, in work: URL) async throws -> Outcome {
-        let base = item.name.map { Self.removingMediaExtension($0) } ?? Filename.sanitize(details.info.title)
+        /// Asked for last, because the name can change until then.
+        func base() -> String { name.map(Self.removingMediaExtension) ?? Filename.sanitize(details.info.title) }
         let missing = tracks.reduce(0) { $0 + $1.missing }
         var note = missing > 0 ? "\(missing) \(missing == 1 ? "part was" : "parts were") missing on the server." : nil
 
         // A complete file in the right format needs no further work.
         let isOriginal = choice.isTrack || choice.kind == .video || choice.container == formats[0].ext && choice.container != "m4a"
         if tracks.count == 1, formats[0].transport == .file, isOriginal, !choice.isConverted {
-            return .finished(try deliver(tracks[0].inputs[0], as: base + "." + choice.container), note: note)
+            return .finished(try deliver(tracks[0].inputs[0], as: base() + "." + choice.container), note: note)
         }
         await report(.finishing)
         finishing.with { $0 = 0 }
@@ -221,7 +227,7 @@ final class Transfer: @unchecked Sendable {
         if expected > 10, result.seconds < expected * 0.9 {
             note = [note, "It plays for \(Format.clock(result.seconds)) instead of \(Format.clock(expected))."].compactMap { $0 }.joined(separator: " ")
         }
-        return .finished(try deliver(result.file, as: base + "." + result.file.pathExtension), note: note)
+        return .finished(try deliver(result.file, as: base() + "." + result.file.pathExtension), note: note)
     }
 
     /// Hands the whole job to the tool that found it.
@@ -234,14 +240,14 @@ final class Transfer: @unchecked Sendable {
         parts.with { $0 = [.external(progress)] }
         let tool = details.tool ?? .ytdlp, errand = Errand(tool, from: prober.toolbox, for: lookup, session: details.session, probing)
         if details.tool == nil { choice.id = "" } // the versions of a stream mean nothing to yt-dlp
-        let name = item.name.map(Self.removingMediaExtension) ?? Filename.sanitize(details.info.title)
+        let working = name.map(Self.removingMediaExtension) ?? Filename.sanitize(details.info.title)
         let isFresh = details.created > Date().addingTimeInterval(-3600)
-        let order = Errand.Order(choice: choice, folder: work.appendingPathComponent(tool.rawValue, isDirectory: true), name: name, connections: settings.connections,
+        let order = Errand.Order(choice: choice, folder: work.appendingPathComponent(tool.rawValue, isDirectory: true), name: working, connections: settings.connections,
                                  speedLimit: settings.speedLimit, notes: details.hasNotes && isFresh ? prober.notes(details.info.token) : nil)
         let (file, note) = try await errand.download(order) { new in progress.with { $0 = new } }
-        if order.isWhole { return .finished(try deliver(file, as: item.name ?? name, category: .pictures), note: note) }
-        // gallery-dl names files the way their site does.
-        let ownName = tool == .gallery ? item.name.map { _ in name + "." + file.pathExtension } : nil
+        if order.isWhole { return .finished(try deliver(file, as: name ?? working, category: .pictures), note: note) }
+        // gallery-dl names files the way their site does, unless the user has a better idea.
+        let ownName = tool == .gallery || name != item.name ? name.map { Self.removingMediaExtension($0) + "." + file.pathExtension } : nil
         return .finished(try deliver(file, as: ownName ?? file.lastPathComponent), note: note)
     }
 
@@ -251,13 +257,16 @@ final class Transfer: @unchecked Sendable {
 
     // MARK: Delivery
 
+    /// A name chosen by the user or the browser.
+    private var name: String? { goal.current.name }
+
     private static let delivery = NSLock()
 
     /// - Parameters:
     ///   - file: or a folder full of them.
     ///   - isSorted: put it into the folder for its kind, if that is what the user wants.
     private func deliver(_ file: URL, as name: String, category: Category? = nil, isSorted: Bool = true) throws -> URL {
-        var folder = item.folder
+        var folder = goal.current.folder
         if isSorted, settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent((category ?? Category(filename: name)).folderName, isDirectory: true) }
         // Two downloads may finish at the same moment under the same name.
         Self.delivery.lock()
@@ -296,6 +305,7 @@ final class Transfer: @unchecked Sendable {
 
     /// Parts are kept on the disk they will end up on, so that finishing is a rename and not a copy.
     static func workFolder(for item: Item) -> URL {
+        if let parts = item.parts { return parts }
         let name = item.id.uuidString
         func device(_ url: URL) -> UInt64? {
             var url = url, info = stat()

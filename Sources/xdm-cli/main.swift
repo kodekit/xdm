@@ -111,7 +111,7 @@ case "look", "get":
         } else if let height, rows.isEmpty || rows.contains(where: { $0.height == height }) || !rows.contains(where: { $0.id == quality }) {
             want = Want(height: height)
         } else if let exact = rows.first(where: { $0.id == quality }) {
-            want = Want(exact.kind == .all ? .all : exact.kind == .file ? .file : exact.kind == .audio ? .audio : .video, id: exact.id)
+            want = exact.want
         } else if let kind = Want.Kind(rawValue: word), kind != .file {
             want = Want(kind)
         } else { fail("Unknown quality: \(quality)") }
@@ -166,7 +166,7 @@ case "add":
 case "serve": // the app without its window, for tests
     do {
         let manager = DownloadManager()
-        let server = BridgeServer { await manager.answer($0) }
+        let server = BridgeServer { await manager.answer($0, $1) }
         try server.start()
         signal(SIGTERM, SIG_IGN)
         let stop = DispatchSource.makeSignalSource(signal: SIGTERM)

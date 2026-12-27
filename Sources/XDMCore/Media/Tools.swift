@@ -74,6 +74,11 @@ public struct Command: Sendable {
     public func run(_ arguments: [String], in folder: URL? = nil, onLine: (@Sendable (String) throws -> Void)? = nil) async throws -> Subprocess.Result {
         try await Subprocess.run(program, prefix + arguments, environment: environment, in: folder, onLine: onLine)
     }
+
+    /// Runs what the user typed. Everything the tool prints is passed on as it comes.
+    public func run(_ arguments: [String], in folder: URL, onOutput: @escaping @Sendable (Data) -> Void) async throws -> Int32 {
+        try await Subprocess.run(program, prefix + arguments, environment: environment, in: folder, onOutput: onOutput).status
+    }
 }
 
 /// The small programs that ship inside the app.

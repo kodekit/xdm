@@ -15,16 +15,18 @@ public enum Subprocess {
     private static let launching = NSLock()
     private struct State { var pid: pid_t = 0; var isRunning = false; var isCancelled = false }
 
-    /// - Parameter onLine: receives standard output line by line; the lines are then not collected. An error from it
-    ///   ends the program and is passed on.
+    /// - Parameters:
+    ///   - onLine: receives standard output line by line; the lines are then not collected. An error from it
+    ///     ends the program and is passed on.
+    ///   - onOutput: receives everything the program prints the moment it does; nothing is collected then.
     public static func run(_ executable: URL, _ arguments: [String], environment: [String: String] = [:], in folder: URL? = nil,
-                           onLine: (@Sendable (String) throws -> Void)? = nil) async throws -> Result {
+                           onLine: (@Sendable (String) throws -> Void)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Result {
         let state = Locked(State())
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // Reading blocks, so it gets threads of its own instead of occupying the shared pool.
                 Thread.detachNewThread {
-                    continuation.resume(with: Swift.Result { try execute(executable, arguments, environment, folder, state, onLine) })
+                    continuation.resume(with: Swift.Result { try execute(executable, arguments, environment, folder, state, onLine, onOutput) })
                 }
             }
         } onCancel: {
@@ -42,7 +44,7 @@ public enum Subprocess {
     }
 
     private static func execute(_ executable: URL, _ arguments: [String], _ extra: [String: String], _ folder: URL?,
-                                _ state: Locked<State>, _ onLine: (@Sendable (String) throws -> Void)?) throws -> Result {
+                                _ state: Locked<State>, _ onLine: (@Sendable (String) throws -> Void)?, _ onOutput: (@Sendable (Data) -> Void)?) throws -> Result {
         // One at a time, so that no process inherits a pipe that was just opened for another.
         launching.lock()
         var isLaunching = true
@@ -62,7 +64,7 @@ public enum Subprocess {
         defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, out[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, err[1], 2)
+        posix_spawn_file_actions_adddup2(&actions, onOutput == nil ? err[1] : out[1], 2)
         if let folder { posix_spawn_file_actions_addchdir_np(&actions, folder.path) }
         posix_spawnattr_setpgroup(&attributes, 0)
         // XDM ignores some signals. A tool that inherited that would not notice when it is told to stop.
@@ -107,7 +109,9 @@ public enum Subprocess {
             errorsDone.signal()
         }
         var output = Data(), refusal: Error?
-        if let onLine {
+        if let onOutput {
+            read(out[0], onOutput)
+        } else if let onLine {
             func pass(_ line: Data) {
                 guard refusal == nil else { return }
                 do { try onLine(String(decoding: line, as: UTF8.self)) } catch {

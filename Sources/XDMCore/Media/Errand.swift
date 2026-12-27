@@ -15,10 +15,12 @@ struct Errand: Sendable {
     var options: [String] = []
     var playlistIndex: Int?
     var wholePlaylist = false
+    /// See `Prober.Options`.
+    var isAhead = false
 
     init(_ tool: Tool, from toolbox: Toolbox, for lookup: Lookup, session: CookieJar?, _ settings: Prober.Options) {
         (self.tool, self.toolbox, channel, self.session, options) = (tool, toolbox, settings.channel, session, settings.arguments[tool] ?? [])
-        (url, playlistIndex, wholePlaylist) = (lookup.url, lookup.playlistIndex, lookup.wholePlaylist)
+        (url, playlistIndex, wholePlaylist, isAhead) = (lookup.url, lookup.playlistIndex, lookup.wholePlaylist, settings.isAhead)
         userAgent = lookup.context.headers.first { $0.key.lowercased() == "user-agent" }?.value
         // Some sites only accept a session from the browser it was started in.
         if session != nil, userAgent == nil { userAgent = SignIns.entry(for: url)?.userAgent }
@@ -87,7 +89,7 @@ struct Errand: Sendable {
             arguments = [[.ytdlp, .gallery].contains(tool) ? "--cookies" : "-c", new.path] + arguments
         }
         let result = try await toolbox.command(for: tool, channel: channel).run(arguments, onLine: onLine)
-        guard result.status != 0, result.errors.contains("PhantomJS not found"), toolbox.version(of: .phantomjs) == nil else { return result }
+        guard !isAhead, result.status != 0, result.errors.contains("PhantomJS not found"), toolbox.version(of: .phantomjs) == nil else { return result }
         try await toolbox.install(.phantomjs)
         return try await toolbox.command(for: tool, channel: channel).run(arguments, onLine: onLine)
     }

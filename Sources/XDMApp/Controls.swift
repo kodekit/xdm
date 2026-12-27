@@ -35,6 +35,17 @@ extension NSAlert {
         (messageText, informativeText) = (title, text)
         for title in buttons { addButton(withTitle: title) }
     }
+
+    /// For a program that has no window it could belong to.
+    @discardableResult
+    func runInFront() -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps: true)
+        return runModal()
+    }
+
+    static func agreesToQuit() -> Bool {
+        NSAlert("Downloads are still running", "They will be paused. You can resume them the next time you open XDM.", buttons: ["Quit", "Cancel"]).runInFront() == .alertFirstButtonReturn
+    }
 }
 
 extension NSImage {
@@ -48,6 +59,18 @@ extension NSGridRow {
     /// For rows whose content is no text and has no baseline to line up with.
     @MainActor
     func center() { (rowAlignment, yPlacement) = (.none, .center) }
+}
+
+extension Tool {
+    /// What its options look like.
+    var sample: String {
+        switch self {
+        case .ytdlp: return "--write-subs --embed-thumbnail"
+        case .lux: return "--caption --episode-title-only"
+        case .youget: return "--no-caption"
+        case .gallery: return "--range 1-20 --write-metadata"
+        }
+    }
 }
 
 @MainActor

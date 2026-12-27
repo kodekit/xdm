@@ -221,11 +221,32 @@ public actor DownloadManager {
         return (items[before].id, true)
     }
 
+    /// Gives an unfinished download another name or folder. What has arrived stays where it is until the end.
+    public func edit(_ id: UUID, name: String?, folder: URL?) {
+        guard let i = index(id), items[i].state.isUnfinished else { return }
+        if let name, !name.trimmingCharacters(in: .whitespaces).isEmpty { items[i].name = Filename.sanitize(name) }
+        if let folder, folder != items[i].folder {
+            let parts = Transfer.workFolder(for: items[i])
+            if FileManager.default.fileExists(atPath: parts.path) { items[i].parts = parts }
+            items[i].folder = folder
+        }
+        running[id]?.transfer.change(name: items[i].name, folder: items[i].folder)
+        changed()
+    }
+
+    /// The addresses an unfinished download gets its data from.
+    public func sources(of id: UUID) async -> [URL] {
+        guard let item = items.first(where: { $0.id == id }), item.state.isUnfinished else { return [] }
+        guard item.source != .file else { return [item.url] }
+        guard let token = item.token, let quality = item.quality, let details = await prober.details(token) else { return [] }
+        return details.picker.formats(for: quality).map(\.url)
+    }
+
     /// Downloads a finished or failed item again from the beginning.
     public func restart(_ id: UUID) async {
         guard let i = index(id), !items[i].state.isActive else { return }
         try? FileManager.default.removeItem(at: Transfer.workFolder(for: items[i]))
-        (items[i].received, items[i].total, items[i].file, items[i].token, items[i].note, items[i].finished) = (0, nil, nil, nil, nil, nil)
+        (items[i].received, items[i].total, items[i].file, items[i].token, items[i].note, items[i].finished, items[i].parts) = (0, nil, nil, nil, nil, nil, nil)
         items[i].state = .paused
         resume([id])
     }
@@ -315,7 +336,7 @@ public actor DownloadManager {
             let hint = items[i].quality?.codecOfOtherPlayers.map { "\($0) plays in VLC, IINA and Chrome, but not in QuickTime Player." }
             items[i].note = note != nil || hint != nil ? [note, hint].compactMap { $0 }.joined(separator: " ") : nil
             items[i].finished = Date()
-            (items[i].context, items[i].awaitsLink) = (HTTPContext(), nil) // no reason to keep cookies any longer
+            (items[i].context, items[i].awaitsLink, items[i].parts) = (HTTPContext(), nil, nil) // no reason to keep cookies any longer
             if Prober.isInlinePlaylist(items[i].url), let page = items[i].page { items[i].url = page }
             items[i].token = nil
             let size = Errand.isFolder(file) ? Errand.size(of: file) : ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value

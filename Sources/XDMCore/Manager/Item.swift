@@ -59,10 +59,12 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     /// Request headers and cookies. Wiped as soon as the download is done.
     var context: HTTPContext
     var token: String?
+    /// Where the parts are, if the user has chosen another disk since they were begun.
+    var parts: URL?
 
     private enum CodingKeys: String, CodingKey {
         case id, url, source, title, folder, name, page, playlistIndex, quality, thumbnail, tool, options = "ytdlpOptions"
-        case state, error, errorKind, note, received, total, isLive, resumable, file, added, finished, isStream, depth, awaitsLink, context, token
+        case state, error, errorKind, note, received, total, isLive, resumable, file, added, finished, isStream, depth, awaitsLink, context, token, parts
     }
 
     public init(url: URL, source: Source = .file, title: String? = nil, folder: URL, context: HTTPContext = HTTPContext()) {
@@ -110,9 +112,9 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// What a running download is doing right now. Not saved.
-public struct Activity: Equatable, Sendable {
+public struct Activity: Codable, Equatable, Sendable {
     /// A stretch of the whole, with bounds between 0 and 1.
-    public struct Segment: Equatable, Sendable {
+    public struct Segment: Codable, Equatable, Sendable {
         public var start: Double, filled: Double, end: Double
         public var isActive: Bool
         public init(start: Double, filled: Double, end: Double, isActive: Bool) {

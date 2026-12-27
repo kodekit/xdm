@@ -99,6 +99,7 @@ public actor Toolbox {
     public nonisolated var installing: [Package: Double] { state.current }
 
     public nonisolated func version(of package: Package) -> String? { installed(package)?.version }
+    nonisolated func has(_ tool: Tool) -> Bool { tool.replacement != nil || version(of: tool.package) != nil }
     /// How much room it takes.
     public nonisolated func size(of package: Package) -> Int64? { installed(package)?.bytes }
 
@@ -172,7 +173,7 @@ public actor Toolbox {
 
     private func python(_ arguments: [String], in folder: URL? = nil) throws -> Command {
         guard let python = folder.map({ Self.program(.python, in: $0) }) ?? program(.python) else { throw XDMError(.missingTool, "Python is missing. Please try again.") }
-        return Command(python, prefix: ["-I", "-X", "utf8"] + arguments)
+        return Command(python, prefix: ["-I", "-u", "-X", "utf8"] + arguments)
     }
 
     // MARK: Installing

@@ -1,14 +1,14 @@
 import AppKit
 import XDMCore
 
-/// One download: icon, name, progress, a line of details and a button.
+/// One download: icon, name, progress, a line of details and two buttons.
 @MainActor
 final class DownloadCell: NSTableCellView {
     static let id = NSUserInterfaceItemIdentifier("download")
-    var onButton: () -> Void = {}
+    var onButton: () -> Void = {}, onProperties: () -> Void = {}
 
     private let icon = KindIcon(), name = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
-    private let bar = SegmentBar(), button = NSButton()
+    private let bar = SegmentBar(), button = NSButton(), info = NSButton()
 
     init() {
         super.init(frame: .zero)
@@ -19,16 +19,21 @@ final class DownloadCell: NSTableCellView {
         detail.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         detail.lineBreakMode = .byTruncatingTail
         for label in [name, detail] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        button.isBordered = false
-        button.symbolConfiguration = .init(pointSize: 17, weight: .regular)
-        button.contentTintColor = .secondaryLabelColor
+        for button in [button, info] {
+            button.isBordered = false
+            button.symbolConfiguration = .init(pointSize: 17, weight: .regular)
+            button.contentTintColor = .secondaryLabelColor
+        }
         button.whenUsed { [weak self] in self?.onButton() }
+        info.image = .symbol("info.circle", "Properties")
+        info.toolTip = "Properties"
+        info.whenUsed { [weak self] in self?.onProperties() }
 
         let lines = NSStackView(views: [name, bar, detail])
         lines.orientation = .vertical
         lines.alignment = .leading
         lines.spacing = 4
-        for view in [icon, lines, button] {
+        for view in [icon, lines, info, button] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
@@ -36,9 +41,11 @@ final class DownloadCell: NSTableCellView {
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 30), icon.heightAnchor.constraint(equalToConstant: 30),
             lines.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10), lines.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lines.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -10),
+            lines.trailingAnchor.constraint(equalTo: info.leadingAnchor, constant: -10),
             name.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor), detail.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
             bar.widthAnchor.constraint(equalTo: lines.widthAnchor),
+            info.trailingAnchor.constraint(equalTo: button.leadingAnchor, constant: -2), info.centerYAnchor.constraint(equalTo: centerYAnchor),
+            info.widthAnchor.constraint(equalToConstant: 26), info.heightAnchor.constraint(equalToConstant: 26),
             button.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4), button.centerYAnchor.constraint(equalTo: centerYAnchor),
             button.widthAnchor.constraint(equalToConstant: 26), button.heightAnchor.constraint(equalToConstant: 26),
         ])
@@ -67,6 +74,7 @@ final class DownloadCell: NSTableCellView {
         switch item.state {
         case .completed: (symbol, action) = ("magnifyingglass.circle", "Show in Finder")
         case .paused: (symbol, action) = ("play.circle", "Resume")
+        case .failed where item.needsLink: (symbol, action) = ("link.circle", "New link…")
         case .failed: (symbol, action) = ("arrow.clockwise.circle", "Try again")
         case _ where item.isLive: (symbol, action) = ("stop.circle", "Stop recording")
         default: (symbol, action) = ("pause.circle", "Pause")

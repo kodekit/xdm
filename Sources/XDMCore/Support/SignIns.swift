@@ -9,7 +9,7 @@ public enum SignIns {
         public var site: String
         /// Empty if the browser's own are to be used.
         public var cookies: [CookieRecord]
-        /// Some sites only accept a session from the browser it was started in.
+        /// Which browser it is from, if it came from one. Some sites only accept a session from the browser it was started in.
         public var userAgent: String?
         /// Use it for every request. Otherwise it is only handed over once the site insists.
         public var isAlways: Bool
@@ -41,14 +41,48 @@ public enum SignIns {
     /// Adds an entry or replaces the one for the same site.
     public static func save(_ entry: Entry) throws { try change { $0 = $0.filter { $0.site != entry.site } + [entry] } }
 
+    /// Sites replace their cookies all the time. If the browser's are kept for the site of `url`, these newer ones go along.
+    static func refresh(_ cookies: [CookieRecord], for url: URL) throws {
+        guard var entry = entry(for: url), entry.userAgent != nil, !entry.cookies.isEmpty else { return }
+        let newer = cookies.filter { $0.domain == entry.site || $0.domain.hasSuffix("." + entry.site) }, merged = CookieJar(entry.cookies).merging(CookieJar(newer)).cookies
+        guard !newer.isEmpty, !newer.allSatisfy(entry.cookies.contains) else { return }
+        (entry.cookies, entry.saved) = (merged, Date())
+        try save(entry)
+    }
+
     public static func remove(_ site: String) throws { try change { $0.removeAll { $0.site == site } } }
 
     private static func change(_ body: (inout [Entry]) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
+        try Paths.ensurePrivateDirectory(Paths.home)
+        // The programs that share the file take turns.
+        let turn = open(Paths.home.appendingPathComponent("sign-ins.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        defer { if turn >= 0 { close(turn) } }
+        if turn >= 0 { while flock(turn, LOCK_EX) != 0, errno == EINTR {} }
         var entries = all
         body(&entries)
         try Paths.writePrivate(JSONEncoder().encode(entries.sorted { $0.site < $1.site }), to: file)
+    }
+
+    /// Hands all of them to a command the user typed.
+    /// - Returns: what to put in front of the arguments. `file` has to be deleted afterwards.
+    public static func arguments(for tool: Tool, _ arguments: [String]) throws -> (arguments: [String], file: URL?) {
+        var jar = CookieJar(all.flatMap(\.cookies))
+        // lux sends whatever it gets to every server, so it only gets what is meant for the page.
+        if tool == .lux {
+            guard let link = arguments.last(where: { $0.hasPrefix("http") }).flatMap({ URL(string: $0) }), let entry = entry(for: link) else { return ([], nil) }
+            jar = CookieJar(entry.cookies)
+            return try hand(jar.header(for: link) ?? "", to: "-c")
+        }
+        return try hand(jar.netscapeFile(), to: tool == .youget ? "-c" : "--cookies")
+    }
+
+    private static func hand(_ text: String, to option: String) throws -> ([String], URL?) {
+        guard !text.isEmpty else { return ([], nil) }
+        let file = Paths.cache.appendingPathComponent("session-\(UUID().uuidString).txt")
+        try Paths.writePrivate(Data(text.utf8), to: file)
+        return ([option, file.path], file)
     }
 
     /// The part of an address that belongs to one owner: `instagram.com` for `www.instagram.com`, `bbc.co.uk` for `news.bbc.co.uk`.

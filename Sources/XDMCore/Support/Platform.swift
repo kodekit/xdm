@@ -20,6 +20,23 @@ public final class Locked<Value>: @unchecked Sendable {
     public var current: Value { with { $0 } }
 }
 
+/// Runs `body` and gives back what Foundation keeps around for it. Threads of our own have nobody else to do that.
+@discardableResult
+public func pooled<Result>(_ body: () throws -> Result) rethrows -> Result {
+    #if canImport(ObjectiveC)
+    return try autoreleasepool(invoking: body)
+    #else
+    return try body()
+    #endif
+}
+
+/// Gives memory that is not in use any more back to the system, which `free` alone does not do.
+public func releaseFreeMemory() {
+    #if canImport(Darwin)
+    malloc_zone_pressure_relief(nil, 0)
+    #endif
+}
+
 /// Troubleshooting output, printed when `XDM_DEBUG` is set. Never contains cookies or query strings,
 /// because people paste logs into bug reports.
 enum Log {

@@ -71,6 +71,16 @@ public struct Quality: Codable, Equatable, Identifiable, Sendable {
                   name: try c.decodeIfPresent(String.self, forKey: .name))
     }
 
+    /// How to ask for exactly this.
+    public var want: Want {
+        switch kind {
+        case .video: return Want(.video, height: height, id: id)
+        case .audio: return Want(isConverted ? .mp3 : .audio, id: id)
+        case .file: return Want(.file, id: id)
+        case .all: return Want(.all)
+        }
+    }
+
     /// The encoding of the picture, if QuickTime Player on an Intel Mac has no decoder for it.
     var codecOfOtherPlayers: String? { kind == .video ? ["VP8", "VP9", "AV1", "H.266", "Theora"].first(where: codecs.hasPrefix) : nil }
 

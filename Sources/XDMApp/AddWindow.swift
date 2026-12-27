@@ -7,13 +7,14 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     private let model = Model.shared
     private let text: NSTextView
     private let status = note(""), spinner = NSProgressIndicator()
-    private let quality = NSPopUpButton(), options = NSTextField(string: ""), more = NSButton()
+    private let tools = NSSegmentedControl(labels: ["Automatic"] + Tool.allCases.map(\.name), trackingMode: .selectOne, target: nil, action: nil)
+    private let quality = NSPopUpButton(), options = NSTextField(string: ""), more = NSButton(), optionsLabel = NSTextField(labelWithString: ""), hint = note("")
     private let folder: FolderChooser
     private let start = NSButton(title: "Download", target: nil, action: nil), later = NSButton(title: "Add Paused", target: nil, action: nil)
     private var grid: NSGridView!
 
     private var links: [URL] = []
-    private var found: (link: URL, options: String, what: Found)?
+    private var found: (link: URL, tool: Tool?, options: String, what: Found)?
     private var looking: Task<Void, Never>?
 
     init(_ links: String) {
@@ -40,15 +41,13 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isHidden = true
-        options.placeholderString = "--write-subs --embed-thumbnail"
         options.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         status.preferredMaxLayoutWidth = 390
-        let hint = note("yt-dlp then does the whole download itself, following these options.")
         hint.preferredMaxLayoutWidth = 420
         more.setButtonType(.pushOnPushOff)
         more.bezelStyle = .disclosure
         more.title = ""
-        more.setAccessibilityLabel("yt-dlp options")
+        more.setAccessibilityLabel("Options")
         more.whenUsed { [weak self] in self?.showOptions() }
         start.keyEquivalent = "\r"
         start.whenUsed { [weak self] in self?.add(starting: true) }
@@ -56,13 +55,21 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         let cancel = NSButton(title: "Cancel", target: nil, action: nil).whenUsed { [weak self] in self?.close() }
         cancel.keyEquivalent = "\u{1B}"
 
+        tools.selectedSegment = 0
+        tools.segmentDistribution = .fillProportionally
+        tools.setAccessibilityLabel("Read by")
+        tools.setToolTip("XDM reads files and streams by itself and leaves web pages to yt-dlp", forSegment: 0)
+        for (n, tool) in Tool.allCases.enumerated() { tools.setToolTip(tool.summary, forSegment: n + 1) }
+        tools.whenUsed { [weak self] in self?.toolChanged() }
+
         let state = NSStackView(views: [spinner, status])
         state.alignment = .firstBaseline
-        let advanced = NSStackView(views: [more, NSTextField(labelWithString: "Options for yt-dlp")])
+        let advanced = NSStackView(views: [more, optionsLabel])
         advanced.spacing = 4
         grid = NSGridView(views: [
             [NSTextField(labelWithString: "Links:"), scroll],
             [NSGridCell.emptyContentView, state],
+            [NSTextField(labelWithString: "Read by:"), tools],
             [NSTextField(labelWithString: "Quality:"), quality],
             [NSTextField(labelWithString: "Save to:"), folder],
             [NSGridCell.emptyContentView, advanced],
@@ -75,8 +82,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         grid.column(at: 0).xPlacement = .trailing
         grid.row(at: 0).rowAlignment = .none
         grid.cell(atColumnIndex: 0, rowIndex: 0).yPlacement = .top
-        grid.row(at: 3).center()
-        grid.row(at: 4).center()
+        for row in [2, 4, 5] { grid.row(at: row).center() }
 
         let buttons = NSStackView(views: [later, NSView(), cancel, start]), box = NSView()
         for view in [grid!, buttons] {
@@ -86,7 +92,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         NSLayoutConstraint.activate([
             scroll.widthAnchor.constraint(equalToConstant: 420), scroll.heightAnchor.constraint(equalToConstant: 62),
             status.widthAnchor.constraint(lessThanOrEqualToConstant: 390), status.heightAnchor.constraint(greaterThanOrEqualToConstant: 16),
-            quality.widthAnchor.constraint(equalTo: scroll.widthAnchor), folder.widthAnchor.constraint(equalTo: scroll.widthAnchor), options.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+            tools.widthAnchor.constraint(equalTo: scroll.widthAnchor), quality.widthAnchor.constraint(equalTo: scroll.widthAnchor), folder.widthAnchor.constraint(equalTo: scroll.widthAnchor), options.widthAnchor.constraint(equalTo: scroll.widthAnchor),
             grid.topAnchor.constraint(equalTo: box.topAnchor, constant: 20), grid.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 20),
             grid.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -20),
             buttons.topAnchor.constraint(equalTo: grid.bottomAnchor, constant: 18), buttons.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -20),
@@ -97,6 +103,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         text.string = links
         showOptions()
         changed()
+        model.observe { [weak self] in self?.showInstallation() }
         window.center()
     }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -109,7 +116,11 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     }
 
     private func showOptions() {
-        for row in 5...6 { grid.row(at: row).isHidden = more.state == .off }
+        for row in 6...7 { grid.row(at: row).isHidden = more.state == .off }
+        let tool = tool ?? .ytdlp
+        optionsLabel.stringValue = "Options for \(tool.name)"
+        options.placeholderString = tool.sample
+        hint.stringValue = "\(tool.name) then does the whole download itself, following these options."
         resize()
     }
 
@@ -137,6 +148,14 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     }
 
     private var extra: String { more.state == .on ? options.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+
+    /// Nil if XDM decides.
+    private var tool: Tool? { tools.selectedSegment > 0 ? Tool.allCases[tools.selectedSegment - 1] : nil }
+    private func toolChanged() {
+        showOptions()
+        links = [] // look again
+        changed()
+    }
 
     private func changed() {
         let new = Links.find(in: text.string)
@@ -169,18 +188,18 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     private func look(at link: URL) {
         spin(true)
         say("Looking at the link…")
-        let extra = extra
+        let extra = extra, tool = tool
         looking = Task {
             try? await Task.sleep(nanoseconds: 300_000_000) // the user may still be typing
             guard !Task.isCancelled else { return }
             do {
-                let what = try await model.manager.look(Lookup(url: link), options: extra)
-                guard !Task.isCancelled else { return }
+                guard case .found(let what) = try await model.ask(.look(Lookup(url: link, tool: tool), options: extra)), !Task.isCancelled else { return }
                 spin(false)
-                found = (link, extra, what)
+                found = (link, tool, extra, what)
                 switch what {
                 case .file(let info): say([info.filename, info.total.map(Format.bytes), info.resumable ? nil : "cannot be resumed"].compactMap { $0 }.joined(separator: " · "))
                 case .media(let info) where !info.entries.isEmpty: say("\(info.title) · \(info.entries.count) videos, which get a folder of their own")
+                case .media(let info) where info.qualities.contains { $0.kind == .file }: say([info.title, info.site].joined(separator: " · "))
                 case .media(let info): say([info.title, info.site, info.isLive ? "live" : info.duration.map(Format.clock)].compactMap { $0 }.joined(separator: " · "))
                 }
                 fillQualities()
@@ -190,6 +209,12 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
                 say(error.localizedDescription, isError: true)
             }
         }
+    }
+
+    /// The first time, a tool has to be fetched before it can look.
+    private func showInstallation() {
+        guard !spinner.isHidden, let (package, done) = model.installing.first else { return }
+        say("Installing \(package.name)… \(Int(done * 100)) %")
     }
 
     // MARK: Choosing
@@ -206,44 +231,54 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
             add((info.filename as NSString).pathExtension.uppercased() + " file", Want())
             quality.isEnabled = false
         } else if case .media(let info)? = found?.what, info.entries.isEmpty {
-            var last: (Quality.Kind, Bool)?
+            var last = ""
             for q in info.qualities {
-                if let last, last != (q.kind, q.isAlternate) { menu.addItem(.separator()) }
-                last = (q.kind, q.isAlternate)
+                let section = q.isTrack ? "Everything the site has, as it is" : q.isAlternate ? "Other encodings" : q.kind == .audio ? "Sound only" : ""
+                if section != last {
+                    if menu.numberOfItems > 0 { menu.addItem(.separator()) }
+                    menu.addItem(NSMenuItem(title: section, action: nil, keyEquivalent: ""))
+                    last = section
+                }
                 var parts = [q.label]
-                if q.kind == .video { parts += [q.container.uppercased(), q.codecs] }
+                if q.container.uppercased() != q.label.uppercased() { parts.append(q.container.uppercased()) }
+                if q.codecs.uppercased() != q.label.uppercased() { parts.append(q.codecs) }
                 if q.isSilent { parts.append("no sound") }
                 if let bytes = q.bytes { parts.append((q.isEstimate ? "about " : "") + Format.bytes(bytes)) }
-                let kind: Want.Kind = q.kind == .video ? .video : q.id.hasPrefix("mp3:") ? .mp3 : .m4a
-                add(parts.filter { !$0.isEmpty }.joined(separator: " · "), Want(kind, height: q.height, id: q.id))
+                if let name = q.name { parts.append(name) }
+                add(parts.filter { !$0.isEmpty }.joined(separator: " · "), q.want)
             }
+        } else if tool == .gallery {
+            add("All files", Want(.all))
         } else {
             add("Best quality", Want())
             for height in [2160, 1440, 1080, 720, 480, 360] { add("Up to \(height)p", Want(height: height)) }
             menu.addItem(.separator())
+            add("Sound only, as the site has it", Want(.audio))
             add("Sound only (M4A)", Want(.m4a))
             add("Sound only (MP3)", Want(.mp3))
         }
+        menu.autoenablesItems = false
+        for item in menu.items where item.representedObject == nil { item.isEnabled = false }
         quality.menu = menu
-        quality.selectItem(at: 0)
+        quality.selectItem(at: menu.items.firstIndex { $0.representedObject != nil } ?? 0)
     }
 
     private func add(starting: Bool) {
         guard !links.isEmpty else { return NSSound.beep() }
-        let want = quality.selectedItem?.representedObject as? Want ?? Want(), extra = extra, folder = folder.folder
+        let want = quality.selectedItem?.representedObject as? Want ?? Want(), extra = extra, tool = tool, folder = folder.folder
         let items = links.map { link -> Item in
             var item = Item(url: link, source: .link(want), folder: folder)
-            if let found, found.link == link, found.options == extra {
+            if let found, found.link == link, found.tool == tool, found.options == extra {
                 switch found.what {
                 case .file(let info): item = Item(url: link, title: info.filename, folder: folder)
                 case .media(let info): item = Item(info, at: link, want, folder: folder)
                 }
             }
+            if item.source != .file { item.tool = tool }
             item.options = extra.isEmpty ? nil : extra
             return item
         }
-        let manager = model.manager
-        Task { for item in items { await manager.add(item, start: starting) } }
+        model.send(.add(items, start: starting))
         close()
     }
 

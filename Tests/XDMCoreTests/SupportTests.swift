@@ -367,3 +367,32 @@ final class TextTests: XCTestCase {
         XCTAssertEqual(result.status, 128 + SIGTERM)
     }
 }
+
+final class PrintoutTests: XCTestCase {
+    /// What a window shows after these pieces have arrived one after the other.
+    private func shown(_ pieces: [Data]) -> String {
+        var printout = Printout(), text = Array("".utf16)
+        for piece in pieces {
+            let (drop, new) = printout.add(piece)
+            XCTAssertLessThanOrEqual(drop, text.count)
+            text.removeLast(min(drop, text.count))
+            text += Array(new.utf16)
+        }
+        return String(decoding: text, as: UTF16.self)
+    }
+
+    func testProgressReplacesItself() {
+        let raw = "Start\n\u{1B}[0;33m  1 %\u{1B}[0m\r 50 % ünïcödé 🎬\r100 %\r\ndone\r\n\u{1B}]0;title\u{7}next\rlast"
+        let expected = "Start\n100 %\ndone\nlast", bytes = Data(raw.utf8)
+        XCTAssertEqual(shown([bytes]), expected)
+        for size in 1...7 {
+            XCTAssertEqual(shown(stride(from: 0, to: bytes.count, by: size).map { bytes[$0..<min($0 + size, bytes.count)] }), expected, "\(size) bytes at a time")
+        }
+    }
+
+    func testWhatIsNoText() {
+        XCTAssertEqual(shown([Data([0x61, 0xFF, 0x62, 0x00, 0x07, 0x0A])]), "a\u{FFFD}b\n")
+        XCTAssertEqual(shown([Data([0xC3]), Data([0x28])]), "\u{FFFD}(")
+        XCTAssertEqual(shown([Data("a\n\n".utf8), Data("\rb".utf8)]), "a\n\nb")
+    }
+}

@@ -17,7 +17,7 @@ final class BridgeTests: XCTestCase {
         settings.folder = scratch["downloads"]
         let manager = DownloadManager(settings: settings, store: Paths.store, prober: Prober(folder: scratch["lookups"]))
         self.manager = manager
-        bridge = BridgeServer { await manager.answer($0) }
+        bridge = BridgeServer { await manager.answer($0, $1) }
         try bridge.start()
     }
     override func tearDown() async throws {
@@ -40,7 +40,7 @@ final class BridgeTests: XCTestCase {
     }
 
     func testOnlyOneAppListens() throws {
-        XCTAssertThrowsError(try BridgeServer { _ in BridgeReply() }.start()) { XCTAssertTrue($0.localizedDescription.contains("already running")) }
+        XCTAssertThrowsError(try BridgeServer { _, _ in BridgeReply() }.start()) { XCTAssertTrue($0.localizedDescription.contains("already running")) }
         bridge.stop()
         XCTAssertNil(try BridgeClient())
         try Data().write(to: Paths.socket) // what a crash leaves behind
@@ -113,6 +113,88 @@ final class BridgeTests: XCTestCase {
         XCTAssertTrue(try ask(add).ok)
     }
 
+    // MARK: Sign-ins
+
+    func testKeepsTheSignInOfTheBrowser() throws {
+        let page = URL(string: "https://www.instagram.com/reel/1/")!
+        func cookie(_ name: String, _ value: String, _ domain: String = ".instagram.com") -> CookieRecord { CookieRecord(name: name, value: value, domain: domain) }
+        func signIn(_ kind: BridgeRequest.Kind = .signIn, _ change: (inout BridgeRequest) -> Void = { _ in }) throws -> BridgeReply {
+            var request = BridgeRequest(kind, url: page)
+            change(&request)
+            return try ask(request)
+        }
+        XCTAssertEqual(try signIn().signIn, .init(site: "instagram.com", isSaved: false, isAlways: false))
+        XCTAssertEqual(try signIn { $0.cookies = [cookie("a", "1", "example.com")] }.error?.kind, "needsLogin")
+        XCTAssertEqual(try signIn { $0.cookies = [] }.error?.message, "This browser has no sign-in for instagram.com.")
+        let saved = try signIn { request in
+            request.cookies = [cookie("sessionid", "1"), cookie("rur", "x"), cookie("other", "1", "example.com")]
+            (request.headers, request.always) = (["User-Agent": "Chrome"], true)
+        }
+        XCTAssertEqual(saved.signIn, .init(site: "instagram.com", isSaved: true, isAlways: true))
+        XCTAssertEqual(SignIns.all.map(\.userAgent), ["Chrome"])
+        XCTAssertEqual(SignIns.all[0].cookies.map(\.name), ["sessionid", "rur"])
+
+        // Newer cookies come along with every request.
+        var look = BridgeRequest(.look, url: page)
+        look.cookies = [cookie("rur", "y"), cookie("csrf", "z", "www.instagram.com"), cookie("other", "2", "example.com")]
+        fake.answer("echo 'ERROR: Unsupported URL: x' >&2; exit 1")
+        XCTAssertFalse(try ask(look).ok)
+        XCTAssertEqual(Set(SignIns.all[0].cookies.map { "\($0.name)=\($0.value)" }), ["sessionid=1", "rur=y", "csrf=z"])
+        XCTAssertTrue(SignIns.all[0].isAlways)
+        // What the user typed in is left alone.
+        try SignIns.save(.init(site: "instagram.com", cookies: [cookie("sessionid", "mine")]))
+        _ = try ask(look)
+        XCTAssertEqual(SignIns.all[0].cookies.map(\.value), ["mine"])
+
+        XCTAssertEqual(try signIn(.signOut).signIn, .init(site: "instagram.com", isSaved: false, isAlways: false))
+        XCTAssertEqual(SignIns.all, [])
+    }
+
+    // MARK: Looking ahead
+
+    func testLooksAheadWithoutTheSignIn() async throws {
+        let page = URL(string: "https://www.instagram.com/reel/1/")!
+        fake.save(FakeTool.lines(["title": "Reel", "duration": 5, "formats": [["format_id": "1", "ext": "mp4", "protocol": "https", "url": "http://127.0.0.1:1/x", "height": 720]]]))
+        fake.answer("sleep 0.4; [ -n \"$session\" ] && cat \"$D/text\" || { echo 'ERROR: [Instagram] 1: login required' >&2; exit 1; }")
+        var ahead = BridgeRequest(.look, id: 1, url: page)
+        (ahead.quiet, ahead.cookies) = (true, [CookieRecord(name: "sessionid", value: "1", domain: ".instagram.com")])
+        XCTAssertEqual(try ask(ahead).error?.kind, "needsLogin")
+        XCTAssertEqual(fake.calls.count, 1)
+        XCTAssertEqual(fake.sessions, "", "nobody has asked for anything yet")
+        // The click comes while XDM is still looking ahead.
+        let again = Task.detached { [self, ahead] in try ask(ahead) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        var click = ahead
+        click.quiet = nil
+        let found = try ask(click), missed = try await again.value
+        XCTAssertFalse(missed.ok)
+        XCTAssertEqual(found.media?.title, "Reel")
+        XCTAssertEqual(fake.calls.count, 4, "twice in vain, then without and with the sign-in")
+        // From now on the site is known to need it.
+        ahead.url = URL(string: "https://www.instagram.com/reel/2/")!
+        XCTAssertEqual(try ask(ahead).media?.title, "Reel")
+        XCTAssertEqual(fake.calls.count, 5)
+        click.url = ahead.url
+        XCTAssertEqual(try ask(click).media?.title, "Reel")
+        XCTAssertEqual(fake.calls.count, 5, "the click finds the answer ready")
+    }
+
+    func testInstallsNothingAhead() async throws {
+        web.route("/play") { $1.send(200, "text/html", "<html>") }
+        var ahead = BridgeRequest(.look, url: web.url("/play"))
+        ahead.quiet = true
+        ahead.tool = .gallery
+        let before = ProcessInfo.processInfo.environment["XDM_GALLERYDL"]
+        unsetenv("XDM_GALLERYDL")
+        defer { before.map { _ = setenv("XDM_GALLERYDL", $0, 1) } }
+        XCTAssertEqual(try ask(ahead).error, .init(kind: "missingTool", message: "gallery-dl is not installed yet."))
+        ahead.tool = nil
+        fake.answer("echo 'ERROR: [iq.com] x: PhantomJS not found, Please download it from https://phantomjs.org/download.html' >&2; exit 1")
+        XCTAssertEqual(try ask(ahead).error?.kind, "extractor")
+        XCTAssertEqual(fake.calls.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: Paths.tools.path))
+    }
+
     /// Links sent without further details find out for themselves what they are.
     func testAnyLink() async throws {
         web.file("/x.zip", sampleData(1000))
@@ -163,15 +245,20 @@ final class BridgeTests: XCTestCase {
         process.standardOutput = output
         try process.run()
         func frame(_ text: String) -> Data { withUnsafeBytes(of: UInt32(text.utf8.count).littleEndian) { Data($0) } + Data(text.utf8) }
-        input.fileHandleForWriting.write(frame(#"{"id":1,"type":"hello"}"#))
-        try await Task.sleep(nanoseconds: 500_000_000)
-        try bridge.start()
         func reply() -> BridgeReply? {
             let head = output.fileHandleForReading.readData(ofLength: 4)
             guard head.count == 4 else { return nil }
             let length = head.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
             return try? JSONDecoder().decode(BridgeReply.self, from: output.fileHandleForReading.readData(ofLength: length))
         }
+        // Looking ahead does not start the app.
+        input.fileHandleForWriting.write(frame(#"{"id":7,"type":"look","title":"x \"id\":9, \"quiet\":false","quiet":true}"#))
+        let refusal = try XCTUnwrap(reply())
+        XCTAssertEqual(refusal.id, 7)
+        XCTAssertEqual(refusal.error, .init(kind: "unavailable", message: "XDM is not running."))
+        input.fileHandleForWriting.write(frame(#"{"id":1,"type":"hello","title":"\"quiet\":true"}"#))
+        try await Task.sleep(nanoseconds: 500_000_000)
+        try bridge.start()
         XCTAssertEqual(reply()?.id, 1)
         // Larger than any buffer on the way.
         input.fileHandleForWriting.write(frame(#"{"id":2,"type":"hello","title":""# + String(repeating: "x", count: 1_000_000) + "\"}"))
