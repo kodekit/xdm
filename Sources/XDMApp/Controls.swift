@@ -48,10 +48,6 @@ extension NSAlert {
         NSApp.activate(ignoringOtherApps: true)
         return runModal()
     }
-
-    static func agreesToQuit() -> Bool {
-        NSAlert("Downloads are still running", "They will be paused. You can resume them the next time you open XDM.", buttons: ["Quit", "Cancel"]).runInFront() == .alertFirstButtonReturn
-    }
 }
 
 extension NSImage {

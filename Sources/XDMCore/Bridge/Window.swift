@@ -58,6 +58,8 @@ public enum Screen: Codable, Equatable, Sendable {
     /// The window for new links, with some text to start from.
     case add(String)
     case settings(Page)
+    /// The question whether to quit although downloads are running.
+    case quit
 }
 
 /// The window's copy of the list.

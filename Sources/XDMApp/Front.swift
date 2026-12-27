@@ -14,6 +14,7 @@ final class Front: NSObject, NSApplicationDelegate {
     private var properties: [UUID: PropertiesWindow] = [:]
     private var shownActive = 0
     private var hasExplained = false
+    private var isAsking = false
     /// Nothing is left to ask or to say.
     private var isEnding = false
 
@@ -47,6 +48,7 @@ final class Front: NSObject, NSApplicationDelegate {
         case .settings(let page):
             settings.select(page)
             present(settings)
+        case .quit: return NSApp.leave()
         }
         if BrowserSetup.isInTemporaryPlace, !hasExplained { explainTemporaryPlace() }
     }
@@ -108,10 +110,20 @@ final class Front: NSObject, NSApplicationDelegate {
         NSApp.leave()
     }
 
+    private func agreesToQuit() -> Bool {
+        guard !isAsking else { return false } // asked for a second time, while the question is still there
+        isAsking = true
+        defer { isAsking = false }
+        let answer = NSAlert("Downloads are still running", "They will be paused. You can resume them the next time you open XDM.", buttons: ["Quit", "Cancel"]).runInFront()
+        guard answer != .alertFirstButtonReturn else { return true }
+        windowClosed() // the question may have been all there was to see
+        return false
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Quitting means all of XDM. When the Mac shuts down, the other program hears about it as well.
         let quits = !isEnding && !NSApp.isEndedBySystem
-        if quits, model.snapshot.items.contains(where: \.state.isActive), !NSAlert.agreesToQuit() { return .terminateCancel }
+        if quits, model.snapshot.items.contains(where: \.state.isActive), !agreesToQuit() { return .terminateCancel }
         isEnding = true
         NSApp.windows.forEach { $0.makeFirstResponder(nil) } // a setting that was just typed counts
         Task {

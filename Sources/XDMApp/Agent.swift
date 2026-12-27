@@ -144,7 +144,10 @@ final class Agent: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !isQuitConfirmed, !NSApp.isEndedBySystem, manager.snapshot.items.contains(where: \.state.isActive), !NSAlert.agreesToQuit() { return .terminateCancel }
+        if !isQuitConfirmed, !NSApp.isEndedBySystem, manager.snapshot.items.contains(where: \.state.isActive) {
+            show(.quit) // macOS would not give the keyboard to a question of this program, which is never in front
+            return .terminateCancel
+        }
         server?.stop()
         window?.host.hangUp()
         Task { [manager] in
