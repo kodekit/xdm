@@ -200,6 +200,34 @@ final class FilenameTests: XCTestCase {
     }
 }
 
+final class RawFileTests: XCTestCase {
+    func testReadsAndWrites() throws {
+        let scratch = Scratch(), data = sampleData(700_001), file = scratch["whole"], copy = scratch["copy"]
+        try data.write(to: file)
+        for start in [0, 1, 262_144, 700_000, 700_001, 800_000] {
+            let output = try PieceFile(copy)
+            var pieces = 0
+            try RawFile.read(file, from: start) { try output.write($0); pieces += 1 }
+            try output.close()
+            XCTAssertEqual(try Data(contentsOf: copy), data.dropFirst(start), "from \(start)")
+            if start == 0 { XCTAssertGreaterThan(pieces, 2) }
+        }
+        XCTAssertEqual(RawFile.head(file, 5), [UInt8](data.prefix(5)))
+        XCTAssertEqual(RawFile.head(file, 1 << 20).count, 700_001)
+        XCTAssertEqual(RawFile.head(scratch["none"], 5), [])
+    }
+
+    func testSaysWhatIsWrong() throws {
+        let scratch = Scratch()
+        XCTAssertThrowsError(try RawFile.read(scratch["none"]) { _ in }) { XCTAssertEqual($0.localizedDescription, "The disk could not be used: No such file or directory") }
+        XCTAssertThrowsError(try PieceFile(scratch["no folder/file"])) { XCTAssertEqual(($0 as? XDMError)?.kind, .disk) }
+        XCTAssertEqual(XDMError.disk(ENOSPC).message, "The disk is full.")
+        guard FileManager.default.fileExists(atPath: "/dev/full") else { return }
+        let full = try PieceFile(URL(fileURLWithPath: "/dev/full"))
+        XCTAssertThrowsError(try full.write(Data("x".utf8))) { XCTAssertEqual($0.localizedDescription, "The disk is full.") }
+    }
+}
+
 final class CryptoTests: XCTestCase {
     private func hex(_ s: String) -> Data {
         var data = Data(), rest = Substring(s)

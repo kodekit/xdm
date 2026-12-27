@@ -13,6 +13,8 @@ public actor DownloadManager {
         let transfer: Transfer
         var task: Task<Void, Never>?
         var samples: [(time: Date, bytes: Int64)] = []
+        /// When a conversion began.
+        var started: Date?
     }
 
     public nonisolated let prober: Prober
@@ -80,6 +82,11 @@ public actor DownloadManager {
 
     // MARK: Commands
 
+    /// Makes other kinds of files out of finished downloads.
+    public func convert(_ ids: [UUID], to format: Conversion) {
+        for item in items.reversed() where ids.contains(item.id) && item.isConvertible { add(Item(converting: item.file!, to: format, page: item.site)) }
+    }
+
     @discardableResult
     public func add(_ item: Item, start: Bool = true) -> UUID {
         var item = item
@@ -135,6 +142,85 @@ public actor DownloadManager {
         changed()
     }
 
+    // MARK: New links
+
+    /// Where a new link for an unfinished download leads.
+    public enum Renewal: Codable, Equatable, Sendable {
+        /// To the same file, or to a page or stream, whose parts are compared on the way.
+        case same
+        /// To a file as long as the old one, which the server says is another version of it.
+        case version
+        /// To something else. Nothing of what is here fits it.
+        case other(name: String, bytes: Int64?)
+    }
+
+    /// Gives an unfinished download a new link and goes on with it.
+    /// - Parameter isConfirmed: do it even if the link leads to another file. What has arrived is then only kept if it can be of use.
+    ///   Without it nothing changes in that case, so that the user can be asked.
+    public func renew(_ id: UUID, with url: URL, isConfirmed: Bool = false) async throws -> Renewal {
+        let gone = XDMError(.invalid, "This download is not waiting for a link any more.")
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw XDMError(.unsupported, "This is not a web address.") }
+        guard let item = items.first(where: { $0.id == id }), item.state.isUnfinished else { throw gone }
+        if case .conversion = item.source { throw gone }
+        var renewal = Renewal.same, info: HTTPDownload.Info?
+        let part = Transfer.part(in: Transfer.workFolder(for: item))
+        if item.source == .file {
+            info = try await Prober.file(at: Lookup(url: url, context: item.context, page: item.page))
+            guard let info else { throw XDMError(.unsupported, "This link leads to a web page, not to a file.") }
+            if let begun = HTTPDownload.begun(part) { renewal = Self.compare(info, with: begun) }
+        }
+        if renewal != .same, !isConfirmed { return renewal }
+        running[id]?.task?.cancel()
+        await running[id]?.task?.value
+        guard let i = index(id), items[i].state.isUnfinished else { throw gone }
+        switch renewal {
+        case .same: break
+        case .version: try info.map { try HTTPDownload.accept($0, for: part) }
+        case .other:
+            try? FileManager.default.removeItem(at: part.deletingLastPathComponent())
+            (items[i].received, items[i].total) = (0, info?.total)
+        }
+        go(on: i, with: url, items[i].context)
+        return renewal
+    }
+
+    private static func compare(_ new: HTTPDownload.Info, with begun: HTTPDownload.Info) -> Renewal {
+        guard new.resumable, new.total == begun.total else { return .other(name: new.filename, bytes: new.total) }
+        return begun.isSameVersion(etag: new.etag, lastModified: new.lastModified) ? .same : .version
+    }
+
+    private func go(on i: Int, with url: URL, _ context: HTTPContext) {
+        (items[i].url, items[i].context, items[i].token, items[i].awaitsLink) = (url, context, nil, nil)
+        if !items[i].state.isActive, items[i].state != .queued { items[i].state = .paused }
+        resume([items[i].id])
+    }
+
+    /// The user is about to get a new link from the page it came from. What starts there next continues this download.
+    public func awaitLink(for id: UUID) {
+        guard let i = index(id), items[i].state.isUnfinished else { return }
+        items[i].awaitsLink = Date()
+        changed()
+    }
+
+    /// Adds what the browser hands over. If the same thing is here already and unfinished, that goes on with the new link instead.
+    /// - Parameter info: what the server says, for plain files.
+    func take(_ new: Item, _ info: HTTPDownload.Info?) -> (id: UUID, isResumed: Bool?) {
+        let before = items.firstIndex { old in
+            guard [.paused, .failed].contains(old.state) else { return false }
+            let isAwaited = old.awaitsLink.map { $0 > Date().addingTimeInterval(-3600) } == true && old.page != nil && old.page?.host == new.page?.host
+            if old.source == .file, new.source == .file, let info, let begun = HTTPDownload.begun(Transfer.part(in: Transfer.workFolder(for: old))) {
+                return begun.total != nil && Self.compare(info, with: begun) == .same && (isAwaited || begun.filename == info.filename)
+            }
+            guard case .media(let had) = old.source, case .media(let want) = new.source, had.kind == want.kind, old.tool == new.tool, old.playlistIndex == new.playlistIndex else { return false }
+            // The address of a stream holds a key that changes every time. Its path stays.
+            return had == want && (old.url == new.url || old.isStream == true && old.page == new.page && old.url.path == new.url.path) || isAwaited && old.page == new.page
+        }
+        guard let before else { return (add(new), nil) }
+        go(on: before, with: new.url, new.context)
+        items[before].token = new.token
+        return (items[before].id, true)
+    }
+
     /// Downloads a finished or failed item again from the beginning.
     public func restart(_ id: UUID) async {
         guard let i = index(id), !items[i].state.isActive else { return }
@@ -178,9 +264,9 @@ public actor DownloadManager {
 
     private func start(_ item: Item) {
         guard let i = index(item.id) else { return }
-        items[i].state = item.source == .file ? .downloading : .looking
+        if case .conversion = item.source { items[i].state = .finishing } else { items[i].state = item.source == .file ? .downloading : .looking }
         let transfer = Transfer(items[i], settings: settings, prober: prober, limiter: limiter) { [weak self] event in await self?.handle(event, item.id) }
-        running[item.id] = Running(transfer: transfer)
+        running[item.id] = Running(transfer: transfer, started: items[i].state == .finishing ? Date() : nil)
         running[item.id]?.task = Task { [weak self] in
             let result: Result<Transfer.Outcome, Error>
             do { result = .success(try await transfer.run()) } catch { result = .failure(error) }
@@ -203,9 +289,10 @@ public actor DownloadManager {
             items[i].isLive = info.isLive
             items[i].token = info.token
             if items[i].total == nil { items[i].total = quality.bytes }
-        case .described(let name, let total):
-            items[i].title = name
-            items[i].total = total
+        case .described(let info):
+            items[i].title = info.filename
+            items[i].total = info.total
+            items[i].resumable = info.resumable
         }
         changed()
     }
@@ -228,10 +315,10 @@ public actor DownloadManager {
             let hint = items[i].quality?.codecOfOtherPlayers.map { "\($0) plays in VLC, IINA and Chrome, but not in QuickTime Player." }
             items[i].note = note != nil || hint != nil ? [note, hint].compactMap { $0 }.joined(separator: " ") : nil
             items[i].finished = Date()
-            items[i].context = HTTPContext() // no reason to keep cookies any longer
+            (items[i].context, items[i].awaitsLink) = (HTTPContext(), nil) // no reason to keep cookies any longer
             if Prober.isInlinePlaylist(items[i].url), let page = items[i].page { items[i].url = page }
             items[i].token = nil
-            let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
+            let size = Errand.isFolder(file) ? Errand.size(of: file) : ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
             items[i].total = size ?? items[i].total
             items[i].received = items[i].total ?? 0
             onFinish.current?(items[i])
@@ -274,6 +361,7 @@ public actor DownloadManager {
                     activity.speed = max(0, Double(activity.received - first.bytes) / now.timeIntervalSince(first.time))
                 }
                 if let total = activity.total, activity.speed > 0 { activity.secondsLeft = Double(max(0, total - activity.received)) / activity.speed }
+                if let done = activity.finishing, done > 0.01, activity.received == 0, let start = run.started { activity.secondsLeft = now.timeIntervalSince(start) * (1 - done) / done }
                 running[id] = run
                 activities[id] = activity
             }

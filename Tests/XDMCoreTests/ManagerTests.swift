@@ -18,11 +18,12 @@ func flashAndBeep(_ file: URL) async throws -> (flash: Double, beep: Double) {
     return (try XCTUnwrap(time(after: "black_end:"), result.errors), try XCTUnwrap(time(after: "silence_end:"), result.errors))
 }
 
-final class ManagerTests: XCTestCase {
-    private var server: TestServer!
-    private var scratch: Scratch!
-    private var fake: FakeTool!
-    private var manager: DownloadManager!
+/// A manager with folders of its own, a server to download from and a stand-in for yt-dlp.
+class ManagerCase: XCTestCase {
+    var server: TestServer!
+    var scratch: Scratch!
+    var fake: FakeTool!
+    var manager: DownloadManager!
 
     override func setUp() async throws {
         Watchdog.start(for: name)
@@ -36,33 +37,35 @@ final class ManagerTests: XCTestCase {
         Watchdog.stop()
     }
 
-    private var downloads: URL { scratch["downloads"] }
-    private func newManager(_ change: (inout Settings) -> Void = { _ in }) -> DownloadManager {
+    var downloads: URL { scratch["downloads"] }
+    func newManager(_ change: (inout Settings) -> Void = { _ in }) -> DownloadManager {
         var settings = Settings()
         settings.folder = downloads
         change(&settings)
         return DownloadManager(settings: settings, store: Paths.store, prober: Prober(folder: scratch["lookups"]))
     }
-    private func item(_ path: String, _ want: Want? = nil) -> Item {
+    func item(_ path: String, _ want: Want? = nil) -> Item {
         Item(url: server.url(path), source: want.map { .media($0) } ?? .file, folder: downloads)
     }
-    private func wait(_ condition: @escaping ([Item]) -> Bool) async throws {
+    func wait(_ condition: @escaping ([Item]) -> Bool) async throws {
         while !condition(manager.snapshot.items) { try await Task.sleep(nanoseconds: 20_000_000) }
     }
     /// Waits for the only download in the list to end one way or the other.
-    private func result() async throws -> Item {
+    func result() async throws -> Item {
         try await wait { $0.count == 1 && [.completed, .failed].contains($0[0].state) }
         return manager.snapshot.items[0]
     }
-    private func serve(_ folder: String, at path: String, _ serving: TestServer.Serving = .init()) throws {
+    func serve(_ folder: String, at path: String, _ serving: TestServer.Serving = .init()) throws {
         let base = fixture("media/" + folder)
         for file in try FileManager.default.subpathsOfDirectory(atPath: base.path) {
             guard let data = try? Data(contentsOf: base.appendingPathComponent(file)) else { continue }
             server.file("\(path)/\(file)", data, serving)
         }
     }
-    private func leftovers() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: Paths.parts.path)) ?? [] }
+    func leftovers() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: Paths.parts.path)) ?? [] }
+}
 
+final class ManagerTests: ManagerCase {
     // MARK: Files
 
     func testDownloadsAFile() async throws {

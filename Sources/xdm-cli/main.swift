@@ -7,6 +7,7 @@ let usage = """
 usage: xdm look <link> [-w <tool>]     show what a link offers
        xdm get <link> [options]        download it here and now
        xdm add <link> ...              hand links to the running app
+       xdm convert <file> <format>     make another kind of file out of it, next to it
        xdm run <tool> [arguments]      run yt-dlp, lux, you-get or gallery-dl by hand
        xdm tools                       show what is installed
        xdm tools install <name> ...    also: remove, and update, for all if none is named
@@ -59,8 +60,19 @@ func tool(_ name: String) -> Tool {
 }
 
 /// Shows on one line how far something is, as long as somebody is watching.
-func progress(_ line: String) {
+@Sendable func progress(_ line: String) {
     if isatty(2) == 1 { FileHandle.standardError.write(Data("\r\u{1B}[K\(line)".utf8)) }
+}
+
+/// Control-C asks for an orderly end, because the tools and FFmpeg would not hear of it.
+func onInterruption(_ body: @escaping @Sendable () -> Void) -> [DispatchSourceSignal] {
+    [SIGINT, SIGTERM, SIGHUP].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number)
+        source.setEventHandler(handler: body)
+        source.resume()
+        return source
+    }
 }
 
 /// Reports what gets installed along the way.
@@ -112,21 +124,15 @@ case "look", "get":
         item.page = lookup.page
         (item.tool, item.options) = (with, options)
         await manager.add(item)
-        // Control-C ends a recording, which is kept. Of any other download nothing stays behind.
-        let interruptions = [SIGINT, SIGTERM, SIGHUP].map { number -> DispatchSourceSignal in
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number)
-            source.setEventHandler {
-                Task {
-                    let items = manager.snapshot.items, recording = items.filter { $0.isLive && $0.state == .downloading }
-                    if !recording.isEmpty { return await manager.pause(recording.map(\.id)) }
-                    await manager.remove(items.map(\.id))
-                    try? FileManager.default.removeItem(at: store)
-                    exit(130)
-                }
+        // Ends a recording, which is kept. Of any other download nothing stays behind.
+        let interruptions = onInterruption {
+            Task {
+                let items = manager.snapshot.items, recording = items.filter { $0.isLive && $0.state == .downloading }
+                if !recording.isEmpty { return await manager.pause(recording.map(\.id)) }
+                await manager.remove(items.map(\.id))
+                try? FileManager.default.removeItem(at: store)
+                exit(130)
             }
-            source.resume()
-            return source
         }
         defer { interruptions.forEach { $0.cancel() } }
         while true {
@@ -170,6 +176,31 @@ case "serve": // the app without its window, for tests
         stop.resume()
         while true { try await Task.sleep(nanoseconds: 1_000_000_000_000) }
     } catch { fail(error.localizedDescription) }
+case "convert":
+    guard let file = arguments.first.map({ URL(fileURLWithPath: $0).standardizedFileURL }), let format = arguments.dropFirst().first.flatMap({ Conversion(rawValue: $0.lowercased()) }) else {
+        fail("usage: xdm convert <file> <format>\n" + Conversion.allCases.map { "  " + $0.rawValue.padding(toLength: 10, withPad: " ", startingAt: 0) + $0.name }.joined(separator: "\n"))
+    }
+    let folder = file.deletingLastPathComponent(), work = folder.appendingPathComponent(".xdm-\(UUID().uuidString)", isDirectory: true)
+    let job = Task {
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let watch = watchInstallations()
+        let done = try await Toolbox.shared.convert(file, to: format, in: work) { progress("Converting… \(Int($0 * 100)) %") }
+        watch.cancel()
+        let target = Filename.unique(file.deletingPathExtension().lastPathComponent + "." + format.ext, in: folder)
+        try FileManager.default.moveItem(at: done, to: target)
+        return target
+    }
+    let interruptions = onInterruption { job.cancel() }
+    defer { interruptions.forEach { $0.cancel() } }
+    switch await job.result {
+    case .success(let target):
+        progress("")
+        print(target.path)
+    case .failure(let error):
+        progress("")
+        fail(error is CancellationError ? "Stopped." : error.localizedDescription)
+    }
 case "run":
     guard let name = arguments.first else { fail(usage) }
     do {

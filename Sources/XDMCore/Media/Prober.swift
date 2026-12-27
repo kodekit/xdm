@@ -160,13 +160,13 @@ public actor Prober {
                 if [401, 403, 429, 503].contains(error.status), Category(filename: lookup.url.lastPathComponent) == .other { return nil }
                 throw HTTPDownload.describe(error)
             }
-            return .init(url: lookup.url, filename: Filename.suggested(disposition: nil, url: lookup.url, mimeType: nil), mimeType: nil, total: nil, resumable: false)
+            return .init(url: lookup.url, filename: Filename.suggested(disposition: nil, url: lookup.url, mimeType: nil), resumable: false)
         } catch let error as URLError where error.code != .cancelled { throw HTTPDownload.describe(error) }
         let mime = response.contentType
         if mime == "text/html" || mime == "application/xhtml+xml" || mime?.contains("mpegurl") == true || mime == "application/dash+xml" || M3U8.looksLikePlaylist(head) { return nil }
         let total = response.statusCode == 206 ? response.contentRange?.total : response.length.flatMap { $0 > 0 ? $0 : nil }
         return .init(url: lookup.url, filename: Filename.suggested(disposition: response.header("Content-Disposition"), url: response.url ?? lookup.url, mimeType: mime),
-                     mimeType: mime, total: total, resumable: response.statusCode == 206)
+                     mimeType: mime, total: total, resumable: response.statusCode == 206, etag: response.header("ETag"), lastModified: response.header("Last-Modified"))
     }
 
     // MARK: HLS

@@ -71,6 +71,8 @@ public struct BridgeReply: Codable, Sendable {
     public var media: MediaInfo?
     public var file: File?
     public var item: UUID?
+    /// The download was here already, unfinished, and goes on where it stopped.
+    public var isResumed: Bool?
     public var status: Status?
 
     public init(id: Int? = nil) { self.id = id }
@@ -102,7 +104,9 @@ extension DownloadManager {
                     info.entries = Array(info.entries.prefix(500)) // Chrome accepts at most a megabyte
                     reply.media = info
                 }
-            case .add: reply.item = await add(try await item(for: request))
+            case .add:
+                let (item, info) = try await item(for: request)
+                (reply.item, reply.isResumed) = await take(item, info)
             case .status: reply.status = Self.status(of: snapshot)
             case .show: break
             }
@@ -110,15 +114,14 @@ extension DownloadManager {
         return reply
     }
 
-    private nonisolated func item(for request: BridgeRequest) async throws -> Item {
-        var lookup = try request.lookup(), source = Item.Source.link(Want())
+    private nonisolated func item(for request: BridgeRequest) async throws -> (Item, HTTPDownload.Info?) {
+        var lookup = try request.lookup(), source = Item.Source.link(Want()), info: HTTPDownload.Info?
         let folder = await settings.folder
         if let size = request.size {
             guard let match = await sameFile(lookup, alternative: request.alternative, size: size) else {
                 throw XDMError(.unsupported, "The server does not hand out this file a second time.")
             }
-            lookup.url = match
-            source = .file
+            (lookup.url, info, source) = (match.url, match, .file)
         } else if let want = request.want {
             source = .media(want)
         }
@@ -129,16 +132,16 @@ extension DownloadManager {
         item.isStream = request.isStream
         item.token = request.token
         item.tool = request.tool
-        return item
+        return (item, info)
     }
 
     /// Links that work only once, need a form to be sent or lead to a sign-in page stay with the browser.
-    private nonisolated func sameFile(_ lookup: Lookup, alternative: URL?, size: Int64) async -> URL? {
+    private nonisolated func sameFile(_ lookup: Lookup, alternative: URL?, size: Int64) async -> HTTPDownload.Info? {
         for url in [lookup.url] + (alternative.map { $0 == lookup.url ? [] : [$0] } ?? []) {
             var lookup = lookup
             lookup.url = url
             guard let info = try? await Prober.file(at: lookup) else { continue }
-            if size <= 0 || info.total == nil || info.total == size { return url }
+            if size <= 0 || info.total == nil || info.total == size { return info }
         }
         return nil
     }

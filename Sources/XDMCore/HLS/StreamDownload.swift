@@ -115,7 +115,7 @@ public final class StreamDownload: @unchecked Sendable {
         }
         guard state.with({ !$0.pieces.isEmpty }) || isLive else { throw XDMError(.invalid, "The stream is empty.") }
 
-        if !isLive { keepEarlierPieces() } else { try? FileManager.default.removeItem(at: index) }
+        if isLive { try? FileManager.default.removeItem(at: index) } else { await keepEarlierPieces() }
         state.with { $0.progress.isLive = isLive }
         try writeIndex(isComplete: false)
         let pending = state.with { s in s.pieces.indices.filter { !s.done.contains($0) } }
@@ -379,20 +379,20 @@ public final class StreamDownload: @unchecked Sendable {
 
     /// Some hosts hide transport stream pieces behind the start of an image so they pass for one.
     static func repairDisguise(_ url: URL) throws {
-        let handle = try FileHandle(forReadingFrom: url)
-        let head = try handle.read(upToCount: 128 << 10) ?? Data()
-        try handle.close()
-        let start = [UInt8](head.prefix(16))
-        if String(decoding: start, as: UTF8.self).lowercased().hasPrefix("<!doctype") || String(decoding: start, as: UTF8.self).lowercased().hasPrefix("<html") {
+        let start = RawFile.head(url, 16), text = String(decoding: start, as: UTF8.self).lowercased()
+        if text.hasPrefix("<!doctype") || text.hasPrefix("<html") {
             throw XDMError(.expired, "The server sent a web page instead of the video. The link may have expired.")
         }
         let signatures: [[UInt8]] = [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46, 0x38], [0x42, 0x4d]]
         guard signatures.contains(where: { start.starts(with: $0) }) else { return }
-        let bytes = [UInt8](head)
+        let bytes = RawFile.head(url, 128 << 10)
         guard bytes.count > 188 * 3,
               let offset = (1..<bytes.count - 188 * 2).first(where: { bytes[$0] == 0x47 && bytes[$0 + 188] == 0x47 && bytes[$0 + 376] == 0x47 }) else { return }
-        let whole = try Data(contentsOf: url)
-        try whole.dropFirst(offset).write(to: url)
+        let rest = url.appendingPathExtension("rest"), file = try PieceFile(rest)
+        try RawFile.read(url, from: offset) { try file.write($0) }
+        try file.close()
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: rest, to: url)
     }
 
     private static func dataURL(_ url: URL) -> Data? {
@@ -448,12 +448,29 @@ public final class StreamDownload: @unchecked Sendable {
         } catch { throw Self.disk(error) }
     }
 
+    /// The lengths of all pieces in seconds are also those of the stream's other qualities. In bytes they differ.
+    private func isSameStream() async -> Bool {
+        let largest = state.with { $0.pieces }.map { ($0, Self.size(of: folder.appendingPathComponent($0.name))) }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(2)
+        for (piece, size) in largest {
+            let real: Int64
+            if let range = piece.range { real = range.upperBound - range.lowerBound } else {
+                // If the server does not say, nothing speaks against it. If it refuses, the download itself will find out.
+                let answer = try? await HTTPFetcher(context: context, loop: loop).fetch(piece.url, range: 0..<1, timeout: 10)
+                guard let total = answer?.response.contentRange?.total else { continue }
+                real = total
+            }
+            // A disguise or the end of an encrypted piece is not kept.
+            if abs(real - size) > real / 50 + 4096 { return false }
+        }
+        return true
+    }
+
     /// After a pause the playlist is fetched again, since its addresses may have expired. The earlier pieces
     /// are kept if it still describes the same stream.
-    private func keepEarlierPieces() {
+    private func keepEarlierPieces() async {
         let now = state.with { $0.pieces.map(\.duration) }
         if let text = try? String(contentsOf: index, encoding: .utf8), case .media(let before)? = try? M3U8.parse(text, url: index),
-           before.isComplete, before.segments.map(\.duration) == now {
+           before.isComplete, before.segments.map(\.duration) == now, await isSameStream() {
             state.with { s in
                 for i in s.pieces.indices {
                     let size = Self.size(of: folder.appendingPathComponent(s.pieces[i].name))
@@ -538,9 +555,8 @@ public final class StreamDownload: @unchecked Sendable {
         do {
             let output = try PieceFile(temporary)
             for name in names {
-                let url = folder.appendingPathComponent(name), input = try FileHandle(forReadingFrom: url)
-                while let data = try input.read(upToCount: 1 << 20), !data.isEmpty { try output.write(data) }
-                try input.close()
+                let url = folder.appendingPathComponent(name)
+                try RawFile.read(url) { try output.write($0) }
                 if !kept.contains(name) { try FileManager.default.removeItem(at: url) }
             }
             try output.close()
@@ -577,14 +593,10 @@ public final class StreamDownload: @unchecked Sendable {
 public enum Container: String, Codable, Sendable {
     case ts, mp4, webm, aac, mp3, vtt, unknown
 
-    public init(sniffing url: URL) {
-        let handle = try? FileHandle(forReadingFrom: url)
-        defer { try? handle?.close() }
-        self.init(head: (try? handle?.read(upToCount: 1024)) ?? Data())
-    }
+    public init(sniffing url: URL) { self.init(head: RawFile.head(url, 1024)) }
 
-    init(head: Data) {
-        let b = [UInt8](head), box = b.count >= 8 ? String(decoding: b[4..<8], as: UTF8.self) : ""
+    init(head b: [UInt8]) {
+        let box = b.count >= 8 ? String(decoding: b[4..<8], as: UTF8.self) : ""
         if b.count > 188 ? b[0] == 0x47 && b[188] == 0x47 : b.first == 0x47 { self = .ts }
         else if ["ftyp", "styp", "moof", "moov", "sidx", "emsg", "prft", "free"].contains(box) { self = .mp4 }
         else if b.starts(with: [0x1a, 0x45, 0xdf, 0xa3]) { self = .webm }
@@ -649,30 +661,6 @@ final class WorkQueue: @unchecked Sendable {
             return s.waiters
         }
         waiters.forEach { $0.resume(returning: nil) }
-    }
-}
-
-/// An unbuffered output file.
-final class PieceFile {
-    private var handle: FileHandle?
-
-    init(_ url: URL) throws {
-        guard FileManager.default.createFile(atPath: url.path, contents: nil), let handle = FileHandle(forWritingAtPath: url.path) else {
-            throw XDMError(.disk, "Cannot write to \(url.deletingLastPathComponent().path).")
-        }
-        self.handle = handle
-    }
-
-    func write(_ data: Data) throws {
-        guard !data.isEmpty else { return }
-        do { try handle?.write(contentsOf: data) } catch {
-            throw XDMError(.disk, (error as NSError).code == NSFileWriteOutOfSpaceError ? "The disk is full." : "Could not write to disk: \(error.localizedDescription)")
-        }
-    }
-
-    func close() throws {
-        try handle?.close()
-        handle = nil
     }
 }
 

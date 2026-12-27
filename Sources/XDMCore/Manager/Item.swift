@@ -15,6 +15,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         case media(Want)
         /// Not known yet. Becomes one of the others once the download starts.
         case link(Want)
+        /// The address is a file on this Mac, to be turned into another kind.
+        case conversion(Conversion)
     }
 
     public let id: UUID
@@ -41,6 +43,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     public var received: Int64 = 0
     public var total: Int64?
     public var isLive = false
+    /// Whether the server lets a file be continued after a pause. Nil until it has said so.
+    public var resumable: Bool?
     /// The finished file.
     public var file: URL?
     public var added = Date()
@@ -50,13 +54,15 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     var isStream: Bool?
     /// How many lists had to be opened to get to this one. Keeps a page that lists itself from expanding forever.
     var depth: Int?
+    /// When the user went to fetch a new link in the browser. The next download from that page then continues this one.
+    var awaitsLink: Date?
     /// Request headers and cookies. Wiped as soon as the download is done.
     var context: HTTPContext
     var token: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, url, source, title, folder, name, page, playlistIndex, quality, thumbnail, tool, options = "ytdlpOptions"
-        case state, error, errorKind, note, received, total, isLive, file, added, finished, isStream, depth, context, token
+        case state, error, errorKind, note, received, total, isLive, resumable, file, added, finished, isStream, depth, awaitsLink, context, token
     }
 
     public init(url: URL, source: Source = .file, title: String? = nil, folder: URL, context: HTTPContext = HTTPContext()) {
@@ -76,16 +82,31 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
         isLive = media.isLive
     }
 
+    /// Another kind of file made from a finished one, which stays as it is.
+    public init(converting file: URL, to format: Conversion, page: URL? = nil) {
+        self.init(url: file, source: .conversion(format), title: Filename.sanitize(file.deletingPathExtension().lastPathComponent) + "." + format.ext, folder: file.deletingLastPathComponent())
+        self.page = page
+    }
+
     /// Stands in for the title of a page until it is known.
     static func placeholder(for url: URL) -> String { "\(url.host ?? "")\(url.path)" }
 
     public var category: Category {
+        if case .media(let want) = source, want.kind == .all || file == nil { return want.kind == .video ? .video : [.file, .all].contains(want.kind) ? .pictures : .music }
         if let file { return Category(filename: file.lastPathComponent) }
-        if case .media(let want) = source { return want.kind == .video ? .video : [.file, .all].contains(want.kind) ? .pictures : .music }
         return Category(filename: name ?? title)
     }
 
     public var displayName: String { file?.lastPathComponent ?? name ?? title }
+
+    /// The page to go to for more about it.
+    public var site: URL? {
+        let link = page ?? url
+        return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? link : nil
+    }
+
+    /// Pictures are not converted, nor are folders full of them.
+    public var isConvertible: Bool { state == .completed && file.map { [.video, .music].contains(Category(filename: $0.lastPathComponent)) && !Errand.isFolder($0) } == true }
 }
 
 /// What a running download is doing right now. Not saved.

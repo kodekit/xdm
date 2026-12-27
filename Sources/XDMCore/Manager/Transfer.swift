@@ -17,7 +17,7 @@ final class Transfer: @unchecked Sendable {
         case looking, downloading, finishing
         case recognised(Item.Source)
         case resolved(MediaInfo, Quality)
-        case described(name: String, total: Int64?)
+        case described(HTTPDownload.Info)
     }
 
     private enum Part {
@@ -55,6 +55,11 @@ final class Transfer: @unchecked Sendable {
             if case .file = try await prober.look(lookup, options: probing) { source = .file } else { source = .media(want) }
             await report(.recognised(source))
             if case .media(let want) = source { outcome = try await media(want, in: work) } else { outcome = try await file(in: work) }
+        case .conversion(let format):
+            await report(.finishing)
+            finishing.with { $0 = 0 }
+            let file = try await prober.toolbox.convert(item.url, to: format, in: work) { [finishing] done in finishing.with { $0 = done } }
+            outcome = .finished(try deliver(file, as: item.name ?? item.title, isSorted: false), note: nil)
         }
         try? FileManager.default.removeItem(at: work)
         return outcome
@@ -69,16 +74,19 @@ final class Transfer: @unchecked Sendable {
 
     private func file(in work: URL) async throws -> Outcome {
         await report(.downloading)
-        let download = HTTPDownload(url: item.url, context: item.context, part: work.appendingPathComponent("file"),
+        let download = HTTPDownload(url: item.url, context: item.context, part: Self.part(in: work),
                                     options: .init(connections: settings.connections, allowsHTML: ["html", "htm"].contains(item.url.pathExtension.lowercased())), limiter: limiter)
-        download.onInfo = { [report, item] info in Task { await report(.described(name: item.name ?? info.filename, total: info.total)) } }
+        download.onInfo = { [report] info in Task { await report(.described(info)) } }
         parts.with { $0 = [.file(download)] }
         let info: HTTPDownload.Info
         do { info = try await download.run() } catch is HTTPDownload.IsWebPage {
             throw XDMError(.unsupported, "The link leads to a web page, not a file. It may need a sign-in.")
         }
-        return .finished(try deliver(work.appendingPathComponent("file"), as: item.name ?? info.filename), note: nil)
+        return .finished(try deliver(Self.part(in: work), as: item.name ?? info.filename), note: nil)
     }
+
+    /// Where a plain file grows.
+    static func part(in work: URL) -> URL { work.appendingPathComponent("file") }
 
     // MARK: Media
 
@@ -245,10 +253,12 @@ final class Transfer: @unchecked Sendable {
 
     private static let delivery = NSLock()
 
-    /// - Parameter file: or a folder full of them.
-    private func deliver(_ file: URL, as name: String, category: Category? = nil) throws -> URL {
+    /// - Parameters:
+    ///   - file: or a folder full of them.
+    ///   - isSorted: put it into the folder for its kind, if that is what the user wants.
+    private func deliver(_ file: URL, as name: String, category: Category? = nil, isSorted: Bool = true) throws -> URL {
         var folder = item.folder
-        if settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent((category ?? Category(filename: name)).folderName, isDirectory: true) }
+        if isSorted, settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent((category ?? Category(filename: name)).folderName, isDirectory: true) }
         // Two downloads may finish at the same moment under the same name.
         Self.delivery.lock()
         defer { Self.delivery.unlock() }

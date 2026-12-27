@@ -31,6 +31,14 @@ public final class HTTPDownload: @unchecked Sendable {
         public var resumable: Bool
         var etag: String?
         var lastModified: String?
+
+        /// False if the server says that its file has changed.
+        func isSameVersion(etag tag: String?, lastModified date: String?) -> Bool {
+            let sameTag = etag != nil && etag == tag
+            // Mirrors of one file often disagree on the ETag, so an equal date settles it.
+            if let lastModified, let date { return lastModified == date || sameTag }
+            return etag == nil || tag == nil || sameTag
+        }
     }
 
     public struct Progress: Sendable {
@@ -102,6 +110,20 @@ public final class HTTPDownload: @unchecked Sendable {
 
     public static func stateFile(for part: URL) -> URL { part.appendingPathExtension("json") }
 
+    private static func saved(for part: URL) -> Saved? {
+        (try? Data(contentsOf: stateFile(for: part))).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }.flatMap { $0.map.isValid ? $0 : nil }
+    }
+
+    /// What the server said about the file when it was begun, if something of it is here.
+    static func begun(_ part: URL) -> Info? { saved(for: part).flatMap { $0.map.received > 0 ? $0.info : nil } }
+
+    /// Lets the download go on with what is here, although a server calls its file another version of it.
+    static func accept(_ new: Info, for part: URL) throws {
+        guard var saved = saved(for: part) else { return }
+        (saved.info.etag, saved.info.lastModified) = (new.etag, new.lastModified)
+        try JSONEncoder().encode(saved).write(to: stateFile(for: part), options: .atomic)
+    }
+
     public init(url: URL, context: HTTPContext, part: URL, options: Options = Options(), limiter: RateLimiter? = nil) {
         self.url = url
         self.context = context
@@ -138,8 +160,7 @@ public final class HTTPDownload: @unchecked Sendable {
         guard file >= 0 else {
             return finish(.failure(XDMError(.disk, "Cannot write to \(part.deletingLastPathComponent().path): \(String(cString: strerror(errno)))")))
         }
-        if let data = try? Data(contentsOf: Self.stateFile(for: part)), let saved = try? JSONDecoder().decode(Saved.self, from: data),
-           saved.map.isValid, lseek(file, 0, SEEK_END) == saved.map.total {
+        if let saved = Self.saved(for: part), lseek(file, 0, SEEK_END) == saved.map.total {
             info = saved.info
             map = saved.map
             publish()
@@ -167,7 +188,7 @@ public final class HTTPDownload: @unchecked Sendable {
         saver.sync {} // a save in progress still uses the file
         var result = result
         if file >= 0 {
-            if case .success = result, fsync(file) != 0 { result = .failure(diskError()) }
+            if case .success = result, fsync(file) != 0 { result = .failure(XDMError.disk()) }
             // Also kept after success: whoever uses the file may be interrupted and ask for it again.
             if let state { Self.write(state, for: part, after: file) }
             close(file)
@@ -361,7 +382,10 @@ public final class HTTPDownload: @unchecked Sendable {
             return false
         }
         if let map, let known = info {
-            guard map.total == total, Self.isSameFile(known, response) else { restart(streaming: false); return false }
+            guard map.total == total, known.isSameVersion(etag: response.header("ETag"), lastModified: response.header("Last-Modified")) else {
+                restart(streaming: false)
+                return false
+            }
             if resolved == nil { resolved = response.url }
         } else {
             guard describe(response, total: total, resumable: true) else { return false }
@@ -373,14 +397,6 @@ public final class HTTPDownload: @unchecked Sendable {
         rangesProven = true
         lane.requestEnd = min(lane.requestEnd, range.end + 1)
         queue.async { [weak self] in self?.fillLanes() }
-        return true
-    }
-
-    private static func isSameFile(_ known: Info, _ response: HTTPURLResponse) -> Bool {
-        let sameTag = known.etag != nil && known.etag == response.header("ETag")
-        // Mirrors of one file often disagree on the ETag, so an equal date settles it.
-        if let before = known.lastModified, let now = response.header("Last-Modified") { return before == now || sameTag }
-        if known.etag != nil, response.header("ETag") != nil { return sameTag }
         return true
     }
 
@@ -447,7 +463,7 @@ public final class HTTPDownload: @unchecked Sendable {
             finish(.failure(XDMError(.disk, "Not enough disk space: \(Format.bytes(total)) needed, \(Format.bytes(free)) free.")))
             return false
         }
-        guard ftruncate(file, off_t(total)) == 0 else { finish(.failure(diskError())); return false }
+        guard ftruncate(file, off_t(total)) == 0 else { finish(.failure(XDMError.disk())); return false }
         save()
         return true
     }
@@ -499,7 +515,7 @@ public final class HTTPDownload: @unchecked Sendable {
                 }
                 return true
             }
-            if !ok { finish(.failure(diskError())); return false }
+            if !ok { finish(.failure(XDMError.disk())); return false }
         }
         return true
     }
@@ -577,10 +593,6 @@ public final class HTTPDownload: @unchecked Sendable {
             guard let self, let lane, self.continuation != nil, lane.isWaiting, self.lanes.contains(where: { $0 === lane }) else { return }
             retry()
         }
-    }
-
-    private func diskError() -> XDMError {
-        errno == ENOSPC ? XDMError(.disk, "The disk is full.") : XDMError(.disk, "Could not write to disk: \(String(cString: strerror(errno)))")
     }
 
     static func isPermanent(_ error: Error) -> Bool {

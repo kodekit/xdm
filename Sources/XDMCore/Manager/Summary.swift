@@ -16,9 +16,12 @@ extension Item {
                         isMoving ? a.secondsLeft.map { Format.duration($0) + " left" } : nil, a.connections > 1 ? "\(a.connections) connections" : nil)
         case .finishing:
             let done = activity?.finishing.map { $0 > 0 ? "\(Int($0 * 100)) %" : "" }
+            if case .conversion(let format) = source { return join("Converting to \(format.name)", done, activity?.secondsLeft.map { Format.duration($0) + " left" }) }
             return join(quality?.kind == .audio ? "Converting the sound" : "Putting the video together", done)
         case .paused: return join("Paused", received > 0 ? amount(received, total, isEstimate: false) : total.map(Format.bytes))
-        case .completed: return join(total.map(Format.bytes), quality?.label, (page ?? url).scheme == "data" ? nil : Prober.site(page ?? url), note)
+        case .completed:
+            if case .conversion = source { return join(total.map(Format.bytes), "Made from “\(url.lastPathComponent)”") }
+            return join(total.map(Format.bytes), quality?.label, site.map(Prober.site), note)
         case .failed: return error ?? "The download failed."
         }
     }

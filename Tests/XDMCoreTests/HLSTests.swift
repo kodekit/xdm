@@ -103,15 +103,17 @@ final class M3U8Tests: XCTestCase {
     }
 
     func testContainers() {
-        var ts = Data(count: 400); ts[0] = 0x47; ts[188] = 0x47
+        func container(_ text: String = "", _ bytes: [UInt8] = []) -> Container { Container(head: Array(text.utf8) + bytes) }
+        var ts = [UInt8](repeating: 0, count: 400)
+        (ts[0], ts[188]) = (0x47, 0x47)
         XCTAssertEqual(Container(head: ts), .ts)
-        XCTAssertEqual(Container(head: Data([0, 0, 0, 24]) + Data("ftypmp42".utf8)), .mp4)
-        XCTAssertEqual(Container(head: Data([0x1a, 0x45, 0xdf, 0xa3, 1])), .webm)
-        XCTAssertEqual(Container(head: Data([0xff, 0xf1, 0x50])), .aac)
-        XCTAssertEqual(Container(head: Data("ID3".utf8) + [4, 0, 0, 0, 0, 0, 2, 9, 9, 0xff, 0xfb]), .mp3)
-        XCTAssertEqual(Container(head: Data("ID3".utf8) + [4, 0, 0, 0, 0, 0, 2, 9, 9, 0xff, 0xf1]), .aac)
-        XCTAssertEqual(Container(head: Data("WEBVTT\n".utf8)), .vtt)
-        XCTAssertEqual(Container(head: Data()), .unknown)
+        XCTAssertEqual(container("\0\0\0\u{18}ftypmp42"), .mp4)
+        XCTAssertEqual(container("", [0x1a, 0x45, 0xdf, 0xa3, 1]), .webm)
+        XCTAssertEqual(container("", [0xff, 0xf1, 0x50]), .aac)
+        XCTAssertEqual(container("ID3", [4, 0, 0, 0, 0, 0, 2, 9, 9, 0xff, 0xfb]), .mp3)
+        XCTAssertEqual(container("ID3", [4, 0, 0, 0, 0, 0, 2, 9, 9, 0xff, 0xf1]), .aac)
+        XCTAssertEqual(container("WEBVTT\n"), .vtt)
+        XCTAssertEqual(container(), .unknown)
     }
 }
 
@@ -243,7 +245,15 @@ final class StreamDownloadTests: XCTestCase {
         server.route("/m.m3u8") { [self] in $1.send(200, "x", playlist(pieces.indices.map { "new/\($0)?sig=b" })) }
         let track = try await stream("/m.m3u8").run()
         XCTAssertEqual(try contents(track), pieces.reduce(Data(), +))
-        XCTAssertEqual(server.requests.filter { $0.path.hasPrefix("/new/") }.count, 20 - done)
+        // A look at two of the old ones shows that it is the same picture, not another quality.
+        XCTAssertEqual(server.requests.filter { $0.path.hasPrefix("/new/") }.count, 20 - done + 2)
+
+        // Neither may another quality, whose pieces last just as long.
+        server.route("/m.m3u8") { [self] in $1.send(200, "x", playlist(pieces.indices.map { "large/\($0)" })) }
+        let large = pieces.indices.map { sampleData(60_000, seed: UInt64($0 + 100)) }
+        for (i, piece) in large.enumerated() { server.file("/large/\(i)", piece) }
+        let quality = try await stream("/m.m3u8").run()
+        XCTAssertEqual(try contents(quality), large.reduce(Data(), +))
 
         // A different stream at the same place must not inherit the old pieces.
         server.route("/m.m3u8") { [self] in $1.send(200, "x", playlist(["new/3"])) }

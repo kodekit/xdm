@@ -155,7 +155,8 @@ public actor Toolbox {
 
     /// Runs a module with nothing around it: no settings, packages or folders of another Python get in.
     private static let launcher = """
-        import runpy, sys
+        import runpy, sys, warnings
+        warnings.filterwarnings("ignore", message=".*in sys.modules after import")
         folders, module, name = sys.argv[1:4]
         sys.path[:0] = folders.splitlines()
         sys.argv[:] = [name] + sys.argv[4:]

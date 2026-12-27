@@ -10,17 +10,14 @@ public enum Crypto {
     // MARK: SHA-256 (tool downloads)
 
     public static func sha256(ofFile url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
         #if canImport(CryptoKit)
         var hash = CryptoKit.SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        try RawFile.read(url) { hash.update(bufferPointer: $0) }
         #else
         var hash = PortableSHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update([UInt8](chunk)) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        try RawFile.read(url) { hash.update([UInt8]($0)) }
         #endif
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
