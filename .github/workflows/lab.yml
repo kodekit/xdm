@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 concurrency: { group: lab, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [edge-usual, brave-usual, denied, sites] } }
+    strategy: { fail-fast: false, matrix: { what: [edge-usual, brave-usual, window] } }
     runs-on: macos-26-intel
     timeout-minutes: 20
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -34,6 +34,10 @@ jobs:
         if: matrix.what == 'denied'
         timeout-minutes: 12
         run: scripts/lab/denied.sh
+      - name: The setup window
+        if: matrix.what == 'window'
+        timeout-minutes: 9
+        run: scripts/lab/window.sh
       - name: Real pages
         if: always() && matrix.what == 'sites'
         timeout-minutes: 9

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Real pages in Google Chrome on the Mac with the app itself: button, list, choice, finished file. Can macOS play it?
 . "$(dirname "$0")/common.sh"
-clean; A=$ROOT/build/XDM.app/Contents; D=$ROOT/out/live; mkdir -p $D
+clean; A=$ROOT/build/XDM.app/Contents; D=/tmp/live; mkdir -p $D
 export XDM_HOME=$(mktemp -d)/home OUT=$D SHOTS=$ROOT/out/shots PLAYWRIGHT=/tmp/playwright/node_modules/playwright-core XDM_APP=$A/MacOS/XDM XDM_BIN=$A/Helpers XDM_FFMPEG=$A/Helpers/ffmpeg
 export XDM_BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; mkdir -p $XDM_HOME; T 60 $A/Helpers/xdm update
 one() { echo "== $1"; T 120 node Tests/e2e/live.js "$@"; }
