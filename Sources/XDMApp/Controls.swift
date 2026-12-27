@@ -30,6 +30,11 @@ extension NSMenuItem {
     }
 }
 
+extension NSApplication {
+    /// Ends the program. `terminate` waits for work on the main queue, and waits forever if a block on that queue has called it.
+    func leave() { perform(#selector(terminate(_:)), with: nil, afterDelay: 0, inModes: [.common]) }
+}
+
 extension NSAlert {
     convenience init(_ title: String, _ text: String, buttons: [String] = []) {
         self.init()

@@ -140,7 +140,7 @@ final class Agent: NSObject, NSApplicationDelegate {
     /// The window has asked already, if there was something to ask.
     private func quit() {
         isQuitConfirmed = true
-        NSApp.terminate(nil)
+        NSApp.leave()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

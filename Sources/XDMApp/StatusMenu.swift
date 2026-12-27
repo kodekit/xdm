@@ -72,7 +72,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         (resume.isEnabled, pause.isEnabled) = (isWaiting, isRunning)
         [resume, pause, .separator()].forEach(menu.addItem)
         menu.addItem(NSMenuItem("Settings…") { show(.settings(.general)) })
-        menu.addItem(NSMenuItem("Quit XDM") { NSApp.terminate(nil) }) // for `terminate` itself macOS would draw a symbol, here alone
+        menu.addItem(NSMenuItem("Quit XDM") { NSApp.leave() }) // for `terminate` itself macOS would draw a symbol, here alone
     }
 
     func menuDidClose(_ menu: NSMenu) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { releaseFreeMemory() } }

@@ -81,7 +81,7 @@ final class Front: NSObject, NSApplicationDelegate {
             guard let window = NSApp.keyWindow ?? window.window else { return }
             NSAlert("Please move XDM to the Applications folder",
                     "It is running from a disk image or another temporary place, where the browser would not find it. Quit XDM, drag it into Applications, and open it from there.",
-                    buttons: ["Quit", "Continue Anyway"]).beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSApp.terminate(nil) } }
+                    buttons: ["Quit", "Continue Anyway"]).beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSApp.leave() } }
         }
     }
 
@@ -105,7 +105,7 @@ final class Front: NSObject, NSApplicationDelegate {
     private func end() {
         guard !isEnding else { return }
         isEnding = true
-        NSApp.terminate(nil)
+        NSApp.leave()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

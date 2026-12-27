@@ -1,8 +1,18 @@
 #!/bin/bash
-# The Properties window, by keyboard and with the (i) button, on a download that is broken off and one with a dead link
-. "$(dirname "$0")/two.sh"; clang -O2 -o /tmp/t/serve scripts/lab/serve.c; mkfile -n 3g /tmp/t/big.bin; /tmp/t/serve 8099 /tmp/t/big.bin & serve=$!
-hidden; $X add "http://127.0.0.1:1/file.zip" > /dev/null; sleep 1; $X add "http://127.0.0.1:8099/big.bin" > /dev/null; open $A; sleep 3
-key 'key code 125'; sleep 0.5; shot 1-selected; key 'keystroke "i" using command down'; sleep 1.5; shot 2-properties; key 'keystroke "w" using command down'; sleep 0.5
-at=$($H where XDM "Properties" AXButton 2>&1 | tail -1); echo "a button called Properties: $at"; $H tree XDM > out/tree.txt 2>&1; [ "${at%% *}" -gt 0 ] 2>/dev/null && { $H click $at; sleep 1.5; shot 3-button; }
-kill $serve; sleep 3; key 'keystroke "w" using command down'; sleep 0.5; shot 4-broken; key 'key code 125'; key 'keystroke "i" using command down'; sleep 1; shot 5-dead-link
-clean; true
+# The menu of a row, Properties, and a download whose link dies: with a new one it goes on where it stopped
+. "$(dirname "$0")/two.sh"; clang -O2 -o /tmp/t/serve scripts/lab/serve.c; mkfile -n 6g /tmp/t/big.bin; /tmp/t/serve 8099 /tmp/t/big.bin & serve=$!
+hidden; $X add "http://127.0.0.1:8099/big.bin" > /dev/null; open $A; sleep 3; w=$(window); hand tree $w > out/tree.txt
+at=$(hand where $w "Properties" AXButton); echo "(i) in the row: $at"; [[ "$at" =~ ^[0-9]+\ [0-9]+$ ]] && hand click $at; sleep 1.5; shot 1-properties; press $w 'get name of every window'
+kill $serve; sleep 6; shot 2-link-dead; press $w 'get value of every text field of window 1'; press $w 'get value of every static text of window 1'
+/tmp/t/serve 8100 /tmp/t/big.bin & serve=$!
+at=$(hand where $w "http://127.0.0.1:8099/big.bin"); echo "the link: $at"; hand click $at; sleep 0.5; key 'keystroke "a" using command down'; key 'keystroke "http://127.0.0.1:8100/big.bin"'; sleep 0.5; shot 3-typed
+at=$(hand where $w "Use This Link" AXButton); hand click $at; sleep 2.5; shot 4-goes-on; press $w 'get value of every static text of window 1'
+key 'keystroke "w" using command down'; sleep 0.7; key 'key code 125'; at=$(hand where $w "big.bin"); echo "the row: $at"
+cat > /tmp/t/right.swift <<'S'
+import CoreGraphics
+import Foundation
+let a = CommandLine.arguments.dropFirst().compactMap(Double.init), p = CGPoint(x: a[0], y: a[1]), s = CGEventSource(stateID: .hidSystemState)
+for t in [CGEventType.mouseMoved, .rightMouseDown, .rightMouseUp] { CGEvent(mouseEventSource: s, mouseType: t, mouseCursorPosition: p, mouseButton: .right)!.post(tap: .cghidEventTap); usleep(80_000) }
+S
+T 40 swiftc -o /tmp/t/right /tmp/t/right.swift; /tmp/t/right $at; sleep 1.2; shot 5-menu; key 'key code 53'; sleep 6; $X tools > /dev/null; shot 6-end; files; du -h ~/Downloads/big.bin
+kill $serve; clean; true
