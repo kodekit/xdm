@@ -174,7 +174,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
             try? await Task.sleep(nanoseconds: 300_000_000) // the user may still be typing
             guard !Task.isCancelled else { return }
             do {
-                let what = try await model.manager.look(link, ytdlpOptions: extra)
+                let what = try await model.manager.look(Lookup(url: link), options: extra)
                 guard !Task.isCancelled else { return }
                 spin(false)
                 found = (link, extra, what)
@@ -239,7 +239,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
                 case .media(let info): item = Item(info, at: link, want, folder: folder)
                 }
             }
-            item.ytdlpOptions = extra.isEmpty ? nil : extra
+            item.options = extra.isEmpty ? nil : extra
             return item
         }
         let manager = model.manager

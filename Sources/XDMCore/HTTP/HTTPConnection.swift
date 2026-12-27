@@ -185,6 +185,8 @@ enum Roads {
         guard (200..<300).contains(status), let host = url?.host?.lowercased() else { return }
         known.with { if $0[host] == nil { $0[host] = road } }
     }
+
+    static func forgetAll() { known.with { $0 = [:] } }
 }
 
 /// The proxy settings of the Mac.

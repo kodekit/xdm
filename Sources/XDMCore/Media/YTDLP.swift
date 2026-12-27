@@ -1,135 +1,152 @@
 import Foundation
 
-/// Runs yt-dlp: to find out what a page offers, and as the downloader for anything XDM cannot fetch by itself.
-struct YTDLP {
-    let program: URL
-    var cookies: CookieJar?
-    var userAgent: String?
-    var referer: String?
+/// yt-dlp: looks videos up, and downloads the few kinds that XDM's own engines cannot.
+enum YTDLP {
+    private static let mark = "XDM\u{1}"
 
-    /// - Parameter withSession: hand over the browser's cookies.
-    init(program: URL, for lookup: Lookup? = nil, withSession: Bool = false) {
-        self.program = program
-        guard let lookup else { return }
-        func header(_ name: String) -> String? { lookup.context.headers.first { $0.key.lowercased() == name }?.value }
-        userAgent = header("user-agent")
-        // Some videos can only be seen on the pages they are embedded in.
-        if lookup.page != nil, lookup.page != lookup.url { referer = header("referer") }
-        if withSession { cookies = lookup.context.jar }
-    }
+    private static let formatFields = "format_id,url,ext,protocol,width,height,fps,tbr,vcodec,acodec,filesize,filesize_approx,format_note,dynamic_range,has_drm," +
+        "language,language_preference,audio_channels,http_headers,cookies,downloader_options,available_at,fragment_base_url,fragments"
 
-    /// Splits a line of options the way a shell would.
-    static func split(_ line: String) -> [String] {
-        var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
-        for ch in line {
-            if escaped { word.append(ch); escaped = false; continue }
-            if ch == "\\", quote != "'" { escaped = true; started = true; continue }
-            if let q = quote { if ch == q { quote = nil } else { word.append(ch) }; continue }
-            if ch == "\"" || ch == "'" { quote = ch; started = true; continue }
-            if ch.isWhitespace {
-                if started { words.append(word) }
-                word = ""
-                started = false
-            } else { word.append(ch); started = true }
-        }
-        if started { words.append(word) }
-        return words
+    /// One line for each video, with what matters here. The complete description can be megabytes long, mostly subtitles
+    /// in a hundred languages, so only yt-dlp itself ever holds it.
+    private static let template = mark + #"{"info":%(.{id,title,uploader,channel,duration,thumbnail,is_live,webpage_url,playlist_title,playlist_index,"# + formatFields
+        + #"})j,"about":%(description.:300|null)j,"picture":%(thumbnails.-1.url|null)j,"formats":%(formats.:.{"# + formatFields + "}|null)j}"
+
+    /// Everything a run needs, whatever it is for.
+    private static func run(_ errand: Errand, _ arguments: [String], known: URL? = nil, onLine: (@Sendable (String) -> Void)? = nil) async throws -> Subprocess.Result {
+        var all = ["--ignore-config", "--color", "never", "--socket-timeout", "20", "--cache-dir", Paths.cache.appendingPathComponent("yt-dlp").path,
+                   "--extractor-args", "generic:impersonate"]
+        if let engine = Helpers.javaScript { all += ["--no-js-runtimes", "--js-runtimes", engine] }
+        if let referer = errand.referer { all += ["--referer", referer] }
+        // Some sites only accept a session from the browser it was started in.
+        if errand.session?.isEmpty == false, let agent = errand.userAgent { all += ["--user-agent", agent] }
+        all += arguments
+        all += known.map { ["--load-info-json", $0.path] } ?? ["--", errand.url.absoluteString]
+        return try await errand.run(all, onLine: onLine)
     }
 
     // MARK: Looking up
 
-    /// The JSON yt-dlp prints for `url`.
-    func describe(_ url: URL, playlistIndex: Int? = nil, wholePlaylist: Bool = false, extra: [String] = []) async throws -> [String: Any] {
-        var arguments = ["--dump-single-json", "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist"]
-        if let playlistIndex { arguments += ["--playlist-items", "\(playlistIndex)"] }
-        let result = try await run(arguments + extra + (extra.isEmpty ? [] : ["--simulate"]), url)
-        if let json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any] { return json }
-        // Extra options can make it print more than the one line that was asked for.
-        guard let line = result.output.split(separator: UInt8(ascii: "\n")).last(where: { $0.first == UInt8(ascii: "{") }),
-              let json = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { throw Self.error(from: result.errors) }
-        return json
+    private struct Line {
+        var info: [String: Any]
+        var formats: [[String: Any]]?
+        var about: String?, picture: URL?
+
+        init?(_ text: String) {
+            guard text.hasPrefix(YTDLP.mark), let json = try? JSONSerialization.jsonObject(with: Data(text.dropFirst(YTDLP.mark.count).utf8)) as? [String: Any],
+                  let info = json["info"] as? [String: Any] else { return nil }
+            (self.info, formats, about) = (info, json["formats"] as? [[String: Any]], json["about"] as? String)
+            picture = ((info["thumbnail"] ?? json["picture"]) as? String).flatMap(URL.init(string:))
+        }
+
+        var address: URL? { ((info["url"] ?? info["webpage_url"]) as? String).flatMap(URL.init(string:)) }
+        var duration: Double? { (info["duration"] as? NSNumber)?.doubleValue }
     }
 
-    private func run(_ arguments: [String], _ url: URL?, onLine: (@Sendable (String) -> Void)? = nil) async throws -> Subprocess.Result {
-        var all = ["--ignore-config", "--color", "never", "--socket-timeout", "20", "--cache-dir", Paths.cache.appendingPathComponent("yt-dlp").path,
-                   "--extractor-args", "generic:impersonate"]
-        if let engine = Tools.javaScript { all += ["--no-js-runtimes", "--js-runtimes", engine] }
-        if let ffmpeg = Tools.ffmpeg { all += ["--ffmpeg-location", ffmpeg.deletingLastPathComponent().path] }
-        if let referer { all += ["--referer", referer] }
-
-        var cookieFile: URL?
-        defer { if let cookieFile { try? FileManager.default.removeItem(at: cookieFile) } }
-        if let cookies, !cookies.isEmpty {
-            let file = Paths.cache.appendingPathComponent("session-\(UUID().uuidString).txt")
-            try Paths.writePrivate(Data(cookies.netscapeFile().utf8), to: file)
-            cookieFile = file
-            all += ["--cookies", file.path]
-            // Some sites only accept a session from the browser it was started in.
-            if let userAgent { all += ["--user-agent", userAgent] }
+    static func read(_ errand: Errand, notes: URL) async throws -> Errand.Findings {
+        var arguments = ["--flat-playlist", "--print", template, "--print-to-file", "%()j", notes.path.replacingOccurrences(of: "%", with: "%%"),
+                         errand.wholePlaylist ? "--yes-playlist" : "--no-playlist"]
+        if let index = errand.playlistIndex { arguments += ["--playlist-items", "\(index)"] }
+        // Only the first of a list is needed in full. The list can be thousands long.
+        let found = Locked((first: Line?.none, entries: [MediaInfo.Entry]()))
+        let result = try await run(errand, arguments + errand.options + ["--simulate"]) { text in
+            guard let line = Line(text) else { return }
+            found.with {
+                $0.entries.append(entry(line, index: $0.entries.count + 1, of: errand.url))
+                $0.first = $0.first ?? line
+            }
         }
-        all += arguments
-        if let url { all += ["--", url.absoluteString] }
-        return try await Subprocess.run(program, all, onLine: onLine)
+        let (first, entries) = found.current
+        guard let line = first else {
+            throw result.status == 0 ? XDMError(.unsupported, "No downloadable video was found on this page.") : error(from: result.errors)
+        }
+        if entries.count > 1 {
+            try? FileManager.default.removeItem(at: notes)
+            var info = MediaInfo(url: errand.url, title: line.info["playlist_title"] as? String ?? title(line.info, about: line.about) ?? "Videos", site: Prober.site(errand.url))
+            (info.entries, info.thumbnail) = (entries, line.picture)
+            return .init(info: info)
+        }
+
+        if line.formats == nil, line.info["ext"] == nil { // a list with a single entry, which leads to the video's own page
+            guard let next = line.address, next != errand.url else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
+            try? FileManager.default.removeItem(at: notes)
+            var errand = errand
+            (errand.url, errand.playlistIndex) = (next, nil)
+            return try await read(errand, notes: notes)
+        }
+
+        let page = (line.info["webpage_url"] as? String).flatMap(URL.init(string:)) ?? errand.url
+        var info = MediaInfo(url: page, title: title(line.info, about: line.about) ?? "", site: Prober.site(page), uploader: (line.info["uploader"] ?? line.info["channel"]) as? String,
+                             duration: line.duration, thumbnail: line.picture)
+        info.isLive = line.info["is_live"] as? Bool ?? false
+        let all = line.formats ?? [line.info], open = all.filter { !($0["has_drm"] as? Bool ?? false) }
+        if open.isEmpty, !all.isEmpty { throw StreamDownload.drmError }
+        let formats = open.enumerated().compactMap { MediaFormat($1, order: $0) }.filter { $0.proto != "mhtml" && !($0.videoCodec == "none" && $0.audioCodec == "none") }
+        guard !formats.isEmpty else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
+        return .init(info: info, formats: formats)
+    }
+
+    private static func entry(_ line: Line, index: Int, of page: URL) -> MediaInfo.Entry {
+        // Entries with formats are part of one post; the others are links to videos of their own.
+        let own = line.formats == nil && line.info["ext"] == nil ? line.address : nil
+        return MediaInfo.Entry(title: title(line.info, about: line.about) ?? "Video \(index)", url: own ?? page, index: own == nil ? index : nil, duration: line.duration, thumbnail: line.picture)
+    }
+
+    static func title(_ j: [String: Any], about: String?) -> String? {
+        guard var title = (j["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
+        // Facebook puts its counters in front of the title.
+        title = title.replacingOccurrences(of: #"^[\d.,]+[KMB]? (views|plays|reactions)( · [\d.,]+[KMB]? \w+)* \| "#, with: "", options: .regularExpression)
+        // Instagram has no titles; the first line of the caption says more than "Video by someone".
+        if title.range(of: #"^(Video|Post|Reel|Story) by \S+$"#, options: .regularExpression) != nil,
+           let caption = about?.split(whereSeparator: \.isNewline).first.map(String.init), !caption.isEmpty {
+            title = "\(title.components(separatedBy: " by ").last ?? "") - \(Filename.shorten(caption, to: 80))"
+        }
+        return Filename.shorten(title, to: 150)
     }
 
     // MARK: Downloading
 
-    struct Progress: Sendable {
-        var received: Int64 = 0
-        var total: Int64?
-        var fragment: Int?
-        var fragments: Int?
-        var isProcessing = false
-    }
-
-    /// Lets yt-dlp do the whole job. Returns the finished file inside `folder`.
-    /// - Parameter known: saved details of the video, which spare looking it up again.
-    func download(_ url: URL, known: URL?, formats: String?, playlistIndex: Int?, into folder: URL, name: String, connections: Int, speedLimit: Int64,
-                  audio: Want.Kind?, container: String?, extra: [String], onProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
-        try Paths.ensurePrivateDirectory(folder)
-        let mark = "XDM\u{1}"
+    static func download(_ errand: Errand, _ order: Errand.Order, _ onProgress: @escaping @Sendable (Errand.Progress) -> Void) async throws -> URL {
         var arguments = ["--newline", "--progress", "--no-simulate", "--no-mtime", "--continue", "--no-overwrites",
-                         "--concurrent-fragments", "\(connections)", "--paths", "home:\(folder.path)",
-                         "--output", name.replacingOccurrences(of: "%", with: "%%") + ".%(ext)s",
-                         "--progress-template", "download:\(mark)%(progress.downloaded_bytes)s \(mark)%(progress.total_bytes)s \(mark)%(progress.total_bytes_estimate)s \(mark)%(progress.fragment_index)s \(mark)%(progress.fragment_count)s",
+                         "--concurrent-fragments", "\(order.connections)", "--paths", "home:\(order.folder.path)",
+                         "--output", order.name.replacingOccurrences(of: "%", with: "%%") + ".%(ext)s",
+                         "--progress-template", "download:\(mark)%(progress.downloaded_bytes)s \(mark)%(progress.total_bytes)s \(mark)%(progress.total_bytes_estimate)s",
                          "--progress-template", "postprocess:\(mark)processing",
                          "--print", "after_move:\(mark)file %(filepath)s"]
-        if let playlistIndex { arguments += ["--playlist-items", "\(playlistIndex)"] } else { arguments.append("--no-playlist") }
-        if speedLimit > 0 { arguments += ["--limit-rate", "\(speedLimit)"] }
-        if let formats { arguments += ["--format", formats] }
-        switch audio {
-        case .mp3: arguments += ["--extract-audio", "--audio-format", "mp3", "--audio-quality", "2"]
-        case .m4a: arguments += ["--extract-audio", "--audio-format", "m4a"]
-        default: if let container { arguments += ["--merge-output-format", container == "mkv" ? "mkv" : container + "/mkv"] }
+        if let index = errand.playlistIndex, order.notes == nil { arguments += ["--playlist-items", "\(index)"] } else { arguments.append("--no-playlist") }
+        if order.speedLimit > 0 { arguments += ["--limit-rate", "\(order.speedLimit)"] }
+        let ids = FormatPicker.ids(order.choice.id)
+        if !ids.contains("") {
+            arguments += ["--format", ids.joined(separator: "+")]
+        } else if let height = order.choice.height { arguments += ["--format-sort", "res:\(height)"] }
+        if order.choice.kind == .audio, !order.choice.isTrack {
+            arguments += ["--extract-audio"] + (order.choice.isConverted ? ["--audio-format", "mp3", "--audio-quality", "2"] : order.choice.container == "m4a" ? ["--audio-format", "m4a"] : [])
+        } else if order.choice.kind == .video, !order.choice.container.isEmpty {
+            // Without codecs to go by, the container is a guess.
+            arguments += ["--merge-output-format", order.choice.codecs.isEmpty && order.choice.container != "mkv" ? order.choice.container + "/mkv" : order.choice.container]
         }
-        arguments += extra
-        if let known { arguments += ["--load-info-json", known.path] }
 
-        let state = Locked((progress: Progress(), finished: Int64(0), files: [String]()))
-        let result = try await run(arguments, known == nil ? url : nil) { line in
+        let state = Locked((progress: Errand.Progress(), finished: Int64(0), files: [String]()))
+        let result = try await run(errand, arguments + errand.options, known: order.notes) { line in
             guard line.hasPrefix(mark) else { return }
             let fields = line.components(separatedBy: mark).dropFirst().map { $0.trimmingCharacters(in: .whitespaces) }
-            let progress = state.with { s -> Progress in
+            let progress = state.with { s -> Errand.Progress in
                 if fields[0].hasPrefix("file ") {
                     s.files.append(String(fields[0].dropFirst(5)))
                 } else if fields[0] == "processing" {
                     s.progress.isProcessing = true
-                } else if fields.count >= 5, let received = Double(fields[0]).map({ Int64(limiting: $0) }) {
+                } else if fields.count >= 3, let received = Double(fields[0]).map({ Int64(limiting: $0) }) {
                     // Picture and sound are fetched one after the other; keep the count from jumping back.
                     if received < s.progress.received - s.finished { s.finished = s.progress.received }
                     s.progress.isProcessing = false
                     s.progress.received = s.finished + received
                     s.progress.total = (Double(fields[1]) ?? Double(fields[2])).map { s.finished + Int64(limiting: $0) }
-                    s.progress.fragment = Int(fields[3])
-                    s.progress.fragments = Int(fields[4])
                 }
                 return s.progress
             }
             onProgress(progress)
         }
-        guard result.status == 0, let file = state.current.files.last(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            throw Self.error(from: result.errors)
-        }
+        guard result.status == 0, let file = state.current.files.last(where: { FileManager.default.fileExists(atPath: $0) }) else { throw error(from: result.errors) }
         return URL(fileURLWithPath: file)
     }
 

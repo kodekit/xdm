@@ -22,6 +22,8 @@ public struct BridgeRequest: Codable, Sendable {
     public var playlistIndex: Int?
     /// The browser knows this to be a stream's playlist.
     public var isStream: Bool?
+    /// Who is to look. XDM decides if nobody is named.
+    public var tool: Tool?
     /// The choice made from an earlier `look`, whose token goes with it.
     public var want: Want?
     public var token: String?
@@ -94,7 +96,7 @@ extension DownloadManager {
             switch request.type {
             case .hello: reply.version = Version.current
             case .look:
-                switch try await prober.look(try request.lookup(), options: await settings.probing) {
+                switch try await prober.look(try request.lookup(), options: await settings.probing(request.tool)) {
                 case .file(let info): reply.file = .init(name: info.filename, bytes: info.total, resumable: info.resumable)
                 case .media(var info):
                     info.entries = Array(info.entries.prefix(500)) // Chrome accepts at most a megabyte
@@ -126,6 +128,7 @@ extension DownloadManager {
         item.playlistIndex = lookup.playlistIndex
         item.isStream = request.isStream
         item.token = request.token
+        item.tool = request.tool
         return item
     }
 
@@ -162,6 +165,7 @@ extension BridgeRequest {
         lookup.height = height
         lookup.playlistIndex = playlistIndex
         lookup.isStream = isStream ?? false
+        lookup.tool = tool
         return lookup
     }
 }

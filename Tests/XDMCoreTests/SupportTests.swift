@@ -128,8 +128,9 @@ final class CookieTests: XCTestCase {
     func testNetscapeFileFormat() {
         let lines = jar.netscapeFile().split(separator: "\n").map(String.init)
         XCTAssertEqual(lines[0], "# Netscape HTTP Cookie File")
-        XCTAssertTrue(lines.contains(".example.com\tTRUE\t/\tTRUE\t0\tsession\ts3cret"))
-        XCTAssertTrue(lines.contains("www.example.com\tFALSE\t/\tFALSE\t0\thost\th"))
+        // you-get drops cookies that have no end.
+        XCTAssertTrue(lines.contains(".example.com\tTRUE\t/\tTRUE\t2147483647\tsession\ts3cret"), "\(lines)")
+        XCTAssertTrue(lines.contains("www.example.com\tFALSE\t/\tFALSE\t2147483647\thost\th"), "\(lines)")
     }
 
     func testDecodesChromeCookies() throws {
@@ -284,7 +285,7 @@ final class AbsurdNumberTests: XCTestCase {
         XCTAssertNil(answer(["Retry-After": "nan"]).retryAfter)
         XCTAssertEqual(answer(["Retry-After": "inf"]).retryAfter, 60)
         var jar = CookieJar([CookieRecord(name: "a", value: "1", domain: "a.example", expires: 1e300), CookieRecord(name: "b", value: "2", domain: "a.example", expires: .nan)])
-        XCTAssertEqual(jar.netscapeFile().components(separatedBy: "\t0\t").count, 3)
+        XCTAssertEqual(jar.netscapeFile().components(separatedBy: "\t2147483647\t").count, 3)
         jar.absorb(answer(["Set-Cookie": "own=1; Path=/"]))
         jar.absorb(answer(["Set-Cookie": "foreign=1; Domain=bank.example; Path=/"]))
         XCTAssertEqual(jar.header(for: URL(string: "https://a.example/")!)?.contains("own=1"), true)

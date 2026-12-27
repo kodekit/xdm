@@ -9,7 +9,7 @@ func useBuiltFFmpeg() {
 
 /// When the test clip turns white and when it beeps. Both happen exactly three seconds in.
 func flashAndBeep(_ file: URL) async throws -> (flash: Double, beep: Double) {
-    let result = try await Subprocess.run(try Tools.requireFFmpeg(), [
+    let result = try await Subprocess.run(try Helpers.requireFFmpeg(), [
         "-hide_banner", "-nostdin", "-i", file.path, "-map", "0:v:0", "-map", "0:a:0",
         "-vf", "blackdetect=d=0.1:pic_th=0.9:pix_th=0.2", "-af", "silencedetect=n=-30dB:d=0.1", "-f", "null", "-"])
     func time(after mark: String) -> Double? {
@@ -21,13 +21,13 @@ func flashAndBeep(_ file: URL) async throws -> (flash: Double, beep: Double) {
 final class ManagerTests: XCTestCase {
     private var server: TestServer!
     private var scratch: Scratch!
-    private var fake: FakeYTDLP!
+    private var fake: FakeTool!
     private var manager: DownloadManager!
 
     override func setUp() async throws {
         Watchdog.start(for: name)
         (server, scratch) = (TestServer(), Scratch())
-        fake = FakeYTDLP(scratch)
+        fake = FakeTool(scratch)
         useBuiltFFmpeg()
         manager = newManager()
     }
@@ -198,7 +198,7 @@ final class ManagerTests: XCTestCase {
         let s = Settings.load()
         XCTAssertEqual(s.connections, 32)
         XCTAssertEqual(s.preference, .compatible)
-        XCTAssertEqual(s.ytdlpOptions, "--x")
+        XCTAssertEqual(s.options, [.ytdlp: "--x"], "from before there were other tools")
         XCTAssertEqual(s.maximumActive, 4)
     }
 
@@ -238,7 +238,7 @@ final class ManagerTests: XCTestCase {
         await manager.add(Item(url: page, source: .media(Want()), folder: downloads))
         let done = try await result()
         XCTAssertEqual(done.file?.pathExtension, "mp4", done.error ?? "")
-        let log = try await Subprocess.run(Tools.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path]).errors
+        let log = try await Subprocess.run(Helpers.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path]).errors
         XCTAssertTrue(log.contains("Video: vp9") && log.contains("vp09") && log.contains("yuv420p") && log.contains("Audio: aac"), log)
         XCTAssertNotNil(try Data(contentsOf: done.file!).range(of: Data("vpcC".utf8)), "players need this description")
         XCTAssertEqual(done.note, "VP9 plays in VLC, IINA and Chrome, but not in QuickTime Player.")
@@ -259,7 +259,7 @@ final class ManagerTests: XCTestCase {
         let m4a = try await result()
         XCTAssertEqual(m4a.file?.pathExtension, "m4a", m4a.error ?? "")
         for file in [mp3.file!, m4a.file!] {
-            let log = try await Subprocess.run(Tools.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", file.path, "-af", "silencedetect=n=-30dB:d=0.1", "-f", "null", "-"]).errors
+            let log = try await Subprocess.run(Helpers.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", file.path, "-af", "silencedetect=n=-30dB:d=0.1", "-f", "null", "-"]).errors
             XCTAssertTrue(log.contains("title           : A clip"), log)
             XCTAssertTrue(log.contains("silence_end: 3.0"), log)
             XCTAssertTrue(log.contains("Duration: 00:00:06"), log)
@@ -272,12 +272,12 @@ final class ManagerTests: XCTestCase {
         server.route("/old") { $1.send(403) }
         server.file("/new", video)
         server.file("/sound", audio)
-        let formats = { (path: String) in """
-            {"title":"T","webpage_url":"https://video.example/2","duration":6,"formats":[
-            {"format_id":"140","ext":"m4a","protocol":"https","url":"\(self.server.url("/sound"))","vcodec":"none","acodec":"mp4a.40.2","filesize":\(audio.count)},
-            {"format_id":"160","ext":"mp4","protocol":"https","url":"\(self.server.url(path))","vcodec":"avc1.4d400b","acodec":"none","height":90,"filesize":\(video.count)}]}
-            """ }
-        fake.answer("if [ $(wc -l < \"$D/calls\") = 1 ]; then cat <<'E'\n\(formats("/old"))\nE\nelse cat <<'E'\n\(formats("/new"))\nE\nfi")
+        for path in ["/old", "/new"] {
+            fake.save(FakeTool.lines(["title": "T", "webpage_url": "https://video.example/2", "duration": 6, "formats": [
+                ["format_id": "140", "ext": "m4a", "protocol": "https", "url": server.url("/sound").absoluteString, "vcodec": "none", "acodec": "mp4a.40.2", "filesize": audio.count],
+                ["format_id": "160", "ext": "mp4", "protocol": "https", "url": server.url(path).absoluteString, "vcodec": "avc1.4d400b", "acodec": "none", "height": 90, "filesize": video.count]]]), as: path)
+        }
+        fake.answer("if [ $(wc -l < \"$D/calls\") = 1 ]; then cat \"$D/old\"; else cat \"$D/new\"; fi")
         await manager.add(Item(url: URL(string: "https://video.example/2")!, source: .media(Want()), folder: downloads))
         let done = try await result()
         XCTAssertEqual(done.state, .completed, done.error ?? "")
@@ -287,11 +287,11 @@ final class ManagerTests: XCTestCase {
 
     /// What XDM has no engine for is left to yt-dlp.
     func testFallsBackToYTDLP() async throws {
+        fake.save(FakeTool.lines(["title": "Odd", "webpage_url": "https://video.example/3", "duration": 6, "formats": [
+            ["format_id": "w", "ext": "mp4", "protocol": "websocket_frag", "url": "ws://127.0.0.1:1/x", "height": 720]]]))
         fake.answer(#"""
-        case "$*" in *--dump-single-json*)
-          echo '{"title":"Odd","webpage_url":"https://video.example/3","duration":6,"formats":[{"format_id":"w","ext":"mp4","protocol":"websocket_frag","url":"ws://127.0.0.1:1/x","height":720}]}' ;;
-        *) out=; previous=; for a in "$@"; do [ "$previous" = --paths ] && out="${a#home:}"; previous="$a"; done
-          printf 'XDM\00150 XDM\001100 XDM\001NA XDM\001NA XDM\001NA\n'
+        case "$*" in *--flat-playlist*) cat "$D/text" ;;
+        *) printf 'XDM\00150 XDM\001100 XDM\001NA XDM\001NA XDM\001NA\n'
           sleep 1
           echo video > "$out/Odd.mp4"; printf 'XDM\001file %s\n' "$out/Odd.mp4" ;;
         esac
@@ -306,14 +306,13 @@ final class ManagerTests: XCTestCase {
 
     func testOptionsReachYTDLP() async throws {
         fake.answer(#"""
-        case "$*" in *--dump-single-json*) cat "$D/json" ;;
-        *) out=; previous=; for a in "$@"; do [ "$previous" = --paths ] && out="${a#home:}"; previous="$a"; done
-          echo video > "$out/x.mp4"; printf 'XDM\001file %s\n' "$out/x.mp4" ;;
+        case "$*" in *--flat-playlist*) cat "$D/text" ;;
+        *) echo video > "$out/x.mp4"; printf 'XDM\001file %s\n' "$out/x.mp4" ;;
         esac
         """#)
-        try JSONSerialization.data(withJSONObject: fixtureJSON("youtube.json")).write(to: fake.folder.appendingPathComponent("json"))
+        fake.save(FakeTool.lines(try fixtureJSON("youtube.json")))
         var download = Item(url: URL(string: "https://video.example/4")!, source: .media(Want(height: 1080)), folder: downloads)
-        download.ytdlpOptions = "--write-subs --sub-langs 'en, de'"
+        download.options = "--write-subs --sub-langs 'en, de'"
         await manager.add(download)
         let done = try await result()
         XCTAssertEqual(done.state, .completed, done.error ?? "")
@@ -324,15 +323,13 @@ final class ManagerTests: XCTestCase {
     func testOptionsApplyToTheLookupToo() async throws {
         server.file("/v.mp4", try Data(contentsOf: fixture("media/clip.mp4")))
         fake.answer("""
-        case "$*" in
-        *dump-single-json*) case "$*" in *"--video-password open sesame"*) echo 'Some other output'; cat "$D/json";; *) echo 'ERROR: [x] 1: This video is protected by a password' >&2; exit 1;; esac;;
-        esac
+        case "$*" in *"--video-password open sesame"*) echo 'Some other output'; cat "$D/text";; *) echo 'ERROR: [x] 1: This video is protected by a password' >&2; exit 1;; esac
         """)
-        try JSONSerialization.data(withJSONObject: ["title": "Locked", "formats": [["format_id": "1", "url": server.url("/v.mp4").absoluteString, "ext": "mp4", "protocol": "https"]]])
-            .write(to: fake.folder.appendingPathComponent("json"))
-        do { _ = try await manager.look(server.url("/watch")); XCTFail("needs the password") } catch {}
+        fake.save(FakeTool.lines(["title": "Locked", "formats": [["format_id": "1", "url": server.url("/v.mp4").absoluteString, "ext": "mp4", "protocol": "https"]]]))
         server.route("/watch") { $1.send(200, "text/html", "<html>") }
-        guard case .media(let info) = try await manager.look(server.url("/watch"), ytdlpOptions: "--video-password 'open sesame'") else { return XCTFail("a video") }
+        let page = Lookup(url: server.url("/watch")), locked = await problem { _ = try await self.manager.look(page) }
+        XCTAssertEqual(locked?.message, "This video is protected by a password")
+        guard case .media(let info) = try await manager.look(page, options: "--video-password 'open sesame'") else { return XCTFail("a video") }
         XCTAssertEqual(info.title, "Locked")
         XCTAssertTrue(fake.calls.last!.contains("--video-password open sesame --simulate -- "), "nothing may be downloaded while looking")
     }
@@ -368,12 +365,8 @@ final class ManagerTests: XCTestCase {
     }
 
     func testPlaylistBecomesOneDownloadEach() async throws {
-        fake.answer(#"""
-        case "$*" in
-        */list) echo '{"_type":"playlist","title":"My list","entries":[{"title":"One","url":"https://video.example/a"},{"title":"Two","url":"https://video.example/b"}]}' ;;
-        *) echo 'ERROR: [x] a: Video unavailable' >&2; exit 1 ;;
-        esac
-        """#)
+        fake.save(FakeTool.lines(["title": "My list", "entries": [["title": "One", "url": "https://video.example/a"], ["title": "Two", "url": "https://video.example/b"]]]))
+        fake.answer("case \"$*\" in */list) cat \"$D/text\";; *) echo 'ERROR: [x] a: Video unavailable' >&2; exit 1;; esac")
         await manager.add(Item(url: URL(string: "https://video.example/list")!, source: .media(Want(.mp3)), folder: downloads))
         try await wait { $0.count == 2 && $0.allSatisfy { $0.state == .failed } }
         let items = manager.snapshot.items
@@ -399,7 +392,7 @@ final class ManagerTests: XCTestCase {
     }
 
     func testListThatListsItselfEnds() async throws {
-        fake.answer(#"echo '{"_type":"playlist","title":"Loop","entries":[{"url":"https://video.example/a"},{"url":"https://video.example/b"}]}'"#)
+        fake.answer(json: ["title": "Loop", "entries": [["url": "https://video.example/a"], ["url": "https://video.example/b"]]])
         await manager.add(Item(url: URL(string: "https://video.example/list")!, source: .media(Want()), folder: downloads))
         try await wait { $0.count == 8 && $0.allSatisfy { $0.state == .failed } }
     }
@@ -443,7 +436,7 @@ final class ManagerTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var list = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n"
             for i in 0..<3 {
-                let made = try await Subprocess.run(Tools.requireFFmpeg(), ["-v", "error", "-nostdin", "-copyts", "-i", fixture("media/ts/\(i).ts").path] + kind + ["-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", folder.appendingPathComponent("\(i).ts").path])
+                let made = try await Subprocess.run(Helpers.requireFFmpeg(), ["-v", "error", "-nostdin", "-copyts", "-i", fixture("media/ts/\(i).ts").path] + kind + ["-c", "copy", "-muxdelay", "0", "-muxpreload", "0", "-f", "mpegts", folder.appendingPathComponent("\(i).ts").path])
                 XCTAssertEqual(made.status, 0, made.errors)
                 server.file("/split/\(n)/\(i).ts", try Data(contentsOf: folder.appendingPathComponent("\(i).ts")))
                 list += "#EXTINF:2.0,\n\(i).ts\n"
@@ -481,7 +474,7 @@ final class ManagerTests: XCTestCase {
         server.file("/one.mp4", whole, .init(ranges: false))
         let again = try await stream("/r.m3u8")
         XCTAssertEqual(try Crypto.sha256(ofFile: done.file!), try Crypto.sha256(ofFile: again.file!))
-        let log = try await Subprocess.run(Tools.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path, "-vf", "blackdetect=d=0.1:pic_th=0.9:pix_th=0.2", "-f", "null", "-"]).errors
+        let log = try await Subprocess.run(Helpers.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path, "-vf", "blackdetect=d=0.1:pic_th=0.9:pix_th=0.2", "-f", "null", "-"]).errors
         XCTAssertTrue(log.contains("black_end:3 "), log)
         XCTAssertTrue(log.contains("Duration: 00:00:06.00"), log)
     }
@@ -493,7 +486,7 @@ final class ManagerTests: XCTestCase {
             + "#EXT-X-DISCONTINUITY\n" + (0..<3).map { "#EXTINF:2.0,\n\($0).ts\n" }.joined() + "#EXT-X-ENDLIST\n").utf8))
         let done = try await stream("/ts/twice.m3u8")
         try await checkSync(done.file)
-        let log = try await Subprocess.run(Tools.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path]).errors
+        let log = try await Subprocess.run(Helpers.requireFFmpeg(), ["-hide_banner", "-nostdin", "-i", done.file!.path]).errors
         XCTAssertTrue(log.contains("Duration: 00:00:12"), log)
         XCTAssertNil(done.note)
     }

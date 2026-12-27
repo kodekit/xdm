@@ -175,13 +175,13 @@ final class VideosPane: Pane, NSTextFieldDelegate {
         let tool = NSStackView(views: [version, update])
         tool.alignment = .firstBaseline
         row("yt-dlp:", tool)
-        row("", checkbox("Keep it up to date", now.updatesYTDLP) { on in model.change { $0.updatesYTDLP = on } })
-        let channels: [(String, YTDLPInstaller.Channel)] = [("Stable versions", .stable), ("Nightly versions, with the latest fixes", .nightly)]
+        row("", checkbox("Keep it up to date", now.updatesTools) { on in model.change { $0.updatesTools = on } })
+        let channels: [(String, Tool.Channel)] = [("Stable versions", .stable), ("Nightly versions, with the latest fixes", .nightly)]
         row("", choice(channels, now.ytdlpChannel) { channel in
             model.change { $0.ytdlpChannel = channel }
             model.updateTool(force: true)
         })
-        options.stringValue = now.ytdlpOptions
+        options.stringValue = now.options[.ytdlp] ?? ""
         options.placeholderString = "--embed-metadata --write-subs"
         options.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         options.widthAnchor.constraint(equalToConstant: 390).isActive = true
@@ -195,14 +195,14 @@ final class VideosPane: Pane, NSTextFieldDelegate {
         if let share = model.installing {
             version.stringValue = "Downloading… \(Int(share * 100)) %"
         } else {
-            version.stringValue = model.isUpdatingTool ? "Checking…" : model.toolError ?? YTDLPInstaller.shared.version ?? "Not installed yet"
+            version.stringValue = model.isUpdatingTool ? "Checking…" : model.toolError ?? Toolbox.shared.version(of: .ytdlp) ?? "Not installed yet"
         }
         version.toolTip = version.stringValue
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
         let text = options.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if model.settings.ytdlpOptions != text { model.change { $0.ytdlpOptions = text } }
+        if model.settings.options[.ytdlp] ?? "" != text { model.change { $0.options[.ytdlp] = text.isEmpty ? nil : text } }
     }
 }
 

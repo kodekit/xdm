@@ -1,45 +1,6 @@
 import XCTest
 @testable import XDMCore
 
-/// A stand-in for yt-dlp whose answer each test decides.
-final class FakeYTDLP {
-    let folder: URL
-    init(_ scratch: Scratch) {
-        folder = scratch["fake"]
-        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let script = """
-        #!/bin/sh
-        D='\(folder.path)'
-        echo "$@" >> "$D/calls"
-        previous=; session=
-        for a in "$@"; do [ "$previous" = --cookies ] && session="$a"; previous="$a"; done
-        if [ -n "$session" ]; then ls -l "$session" | cut -c1-10 >> "$D/sessions"; cat "$session" >> "$D/sessions"; fi
-        . "$D/answer"
-        """
-        try! Data(script.utf8).write(to: folder.appendingPathComponent("yt-dlp"))
-        try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("yt-dlp").path)
-        setenv("XDM_YTDLP", folder.appendingPathComponent("yt-dlp").path, 1)
-        setenv("XDM_HOME", scratch["home"].path, 1)
-    }
-    /// Shell code. `$session` is the cookie file, if one was given.
-    func answer(_ code: String) { try! Data(code.utf8).write(to: folder.appendingPathComponent("answer")) }
-    func answer(json: Any) {
-        try! JSONSerialization.data(withJSONObject: json).write(to: folder.appendingPathComponent("json"))
-        answer("cat \"$D/json\"")
-    }
-    private func read(_ name: String) -> String { (try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)) ?? "" }
-    var calls: [String] { read("calls").split(separator: "\n").map(String.init) }
-    var sessions: String { read("sessions") }
-    var running: [pid_t] { read("running").split(separator: "\n").compactMap { pid_t($0) } }
-}
-
-func fixture(_ name: String) -> URL { Bundle.module.resourceURL!.appendingPathComponent("Fixtures").appendingPathComponent(name) }
-
-func fixtureJSON(_ name: String, host: String = "example.com") throws -> [String: Any] {
-    let text = try String(contentsOf: fixture(name), encoding: .utf8).replacingOccurrences(of: "http://HOST/", with: "http://\(host)/")
-    return try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
-}
-
 final class QualityTests: XCTestCase {
     private func picker(_ name: String, _ preference: Preference = .compatible) throws -> FormatPicker {
         let json = try fixtureJSON(name)
@@ -48,8 +9,8 @@ final class QualityTests: XCTestCase {
     }
 
     func testYouTubeMenu() throws {
-        let rows = try picker("youtube.json").qualities(), main = rows.filter { !$0.isAlternate }
-        XCTAssertEqual(main.map(\.label), ["2160p60", "1440p60", "1080p60", "720p60", "480p", "360p", "240p", "144p", "M4A", "MP3"])
+        let rows = try picker("youtube.json").qualities(), main = rows.filter { !$0.isAlternate && !$0.isTrack }
+        XCTAssertEqual(main.map(\.label), ["2160p60", "1440p60", "1080p60", "720p60", "480p", "360p", "240p", "144p", "M4A", "Dolby Digital+", "Dolby Digital", "Opus", "MP3"])
         let best = main[0], full = main[2]
         XCTAssertEqual(best.container, "webm")
         XCTAssertEqual(best.codecs, "VP9 + Opus")
@@ -62,8 +23,12 @@ final class QualityTests: XCTestCase {
         XCTAssertTrue(main.allSatisfy { !$0.isSilent && $0.bytes != nil })
         XCTAssertTrue(rows.contains { $0.isAlternate && $0.height == 2160 && $0.container == "mp4" && $0.codecs == "AV1 + AAC" })
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
-        XCTAssertEqual(main[8].id, "m4a:140")
-        XCTAssertEqual(main[9].id, "mp3:251")
+        XCTAssertEqual(main.filter { $0.kind == .audio }.map(\.id), ["m4a:140", "m4a:328", "m4a:380", "sound:251", "mp3:251"], "every encoding as it is, and one that every player knows")
+        XCTAssertEqual(main.filter { $0.kind == .audio }.map(\.container), ["m4a", "m4a", "m4a", "opus", "mp3"])
+        let tracks = rows.filter(\.isTrack), sizes = rows.map { $0.bytes ?? 0 }
+        XCTAssertFalse(tracks.isEmpty)
+        XCTAssertTrue(tracks.allSatisfy { $0.id.hasPrefix("raw:") && !$0.isAlternate })
+        XCTAssertTrue(sizes.allSatisfy { $0 >= 0 })
     }
 
     func testPreferringEfficientEncodings() throws {
@@ -73,7 +38,7 @@ final class QualityTests: XCTestCase {
     }
 
     func testFacebookKeepsNamedFiles() throws {
-        let rows = try picker("facebook.json").qualities().filter { !$0.isAlternate }
+        let rows = try picker("facebook.json").qualities().filter { !$0.isAlternate && !$0.isTrack }
         XCTAssertEqual(rows.map(\.label), ["720p", "540p", "360p", "HD", "SD", "M4A", "MP3"])
         XCTAssertEqual(rows.first { $0.label == "HD" }!.container, "mp4")
     }
@@ -138,7 +103,7 @@ final class QualityTests: XCTestCase {
     func testSoundWithoutDetailsIsNoVideo() {
         let formats = [format(["format_id": "Audio_only", "filesize": 3_876_842], 0), format(["format_id": "480p-1", "height": 480, "filesize": 23_049_214], 1),
                        format(["format_id": "1080p-1", "height": 1080, "filesize": 226_484_097], 2)]
-        let rows = FormatPicker(formats: formats, duration: 238).qualities()
+        let rows = FormatPicker(formats: formats, duration: 238).qualities().filter { !$0.isTrack }
         XCTAssertEqual(rows.map(\.label), ["1080p", "480p", "M4A", "MP3"])
         XCTAssertEqual(rows.map(\.id), ["1080p-1", "480p-1", "m4a:Audio_only", "mp3:Audio_only"])
         XCTAssertEqual(rows[2].bytes, 3_876_842)
@@ -166,11 +131,11 @@ final class QualityTests: XCTestCase {
     }
 
     func testTitles() {
-        XCTAssertEqual(Prober.title(["title": "9.9K views · 339 reactions | A title | Some Page"]), "A title | Some Page")
-        XCTAssertEqual(Prober.title(["title": "Video by someone", "description": "First line\nsecond"]), "someone - First line")
-        XCTAssertEqual(Prober.title(["title": "Video by someone"]), "Video by someone")
-        XCTAssertEqual(Prober.title(["title": "Video by the lake", "description": "x"]), "Video by the lake")
-        XCTAssertNil(Prober.title(["title": " "]))
+        XCTAssertEqual(YTDLP.title(["title": "9.9K views · 339 reactions | A title | Some Page"], about: nil), "A title | Some Page")
+        XCTAssertEqual(YTDLP.title(["title": "Video by someone"], about: "First line\nsecond"), "someone - First line")
+        XCTAssertEqual(YTDLP.title(["title": "Video by someone"], about: nil), "Video by someone")
+        XCTAssertEqual(YTDLP.title(["title": "Video by the lake"], about: "x"), "Video by the lake")
+        XCTAssertNil(YTDLP.title(["title": " "], about: nil))
     }
 
     func testReadsMP4Header() throws {
@@ -184,10 +149,10 @@ final class QualityTests: XCTestCase {
     }
 }
 
-final class YTDLPTests: XCTestCase {
+final class ToolTests: XCTestCase {
     func testSplitsOptionsLikeAShell() {
-        XCTAssertEqual(YTDLP.split(#"--write-subs  --sub-langs "en.*,de" -o 'a b' c\ d "" "#), ["--write-subs", "--sub-langs", "en.*,de", "-o", "a b", "c d", ""])
-        XCTAssertEqual(YTDLP.split(""), [])
+        XCTAssertEqual(Command.split(#"--write-subs  --sub-langs "en.*,de" -o 'a b' c\ d "" "#), ["--write-subs", "--sub-langs", "en.*,de", "-o", "a b", "c d", ""])
+        XCTAssertEqual(Command.split(""), [])
     }
 
     func testExplainsErrors() {
@@ -201,13 +166,6 @@ final class YTDLPTests: XCTestCase {
         let gone = YTDLP.error(from: "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader; please report this issue on https://github.com/x")
         XCTAssertEqual(gone.message, "Video unavailable. This video has been removed by the uploader")
         XCTAssertEqual(YTDLP.error(from: "Traceback\nImportError: x").kind, .extractor)
-    }
-
-    func testFindsChecksum() {
-        let hash = String(repeating: "ab", count: 32)
-        XCTAssertEqual(YTDLPInstaller.hash(of: "yt-dlp_macos.zip", in: "\(String(repeating: "0", count: 64))  yt-dlp_macos\n\(hash)  yt-dlp_macos.zip\n"), hash)
-        XCTAssertNil(YTDLPInstaller.hash(of: "yt-dlp_macos.zip", in: "<html>Unicorn!</html>"))
-        XCTAssertNil(YTDLPInstaller.hash(of: "yt-dlp_macos.zip", in: "short  yt-dlp_macos.zip"))
     }
 
     func testSubprocess() async throws {
@@ -239,19 +197,15 @@ final class YTDLPTests: XCTestCase {
 final class ProberTests: XCTestCase {
     private var server: TestServer!
     private var scratch: Scratch!
-    private var fake: FakeYTDLP!
+    private var fake: FakeTool!
     private var prober: Prober!
     override func setUp() {
         Watchdog.start(for: name)
         (server, scratch) = (TestServer(), Scratch())
-        fake = FakeYTDLP(scratch)
+        fake = FakeTool(scratch)
         prober = Prober(folder: scratch["lookups"])
     }
     override func tearDown() { Watchdog.stop() }
-
-    private func error(_ body: () async throws -> Void) async -> XDMError? {
-        do { try await body(); return nil } catch { return error as? XDMError }
-    }
 
     func testRecognisesFiles() async throws {
         server.file("/get", sampleData(5000), .init(headers: ["Content-Disposition": "attachment; filename=\"report.pdf\""]))
@@ -259,7 +213,7 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(info.filename, "report.pdf")
         XCTAssertEqual(info.total, 5000)
         XCTAssertTrue(info.resumable)
-        let missing = await error { _ = try await self.prober.look(Lookup(url: self.server.url("/none.zip"))) }
+        let missing = await problem { _ = try await self.prober.look(Lookup(url: self.server.url("/none.zip"))) }
         XCTAssertEqual(missing?.kind, .http)
         XCTAssertEqual(fake.calls, [])
     }
@@ -267,7 +221,7 @@ final class ProberTests: XCTestCase {
     func testWebPagesGoToYTDLP() async throws {
         server.route("/page") { $1.send(200, "text/html", "<html>") }
         fake.answer("echo 'ERROR: [generic] Unsupported URL: x' >&2; exit 1")
-        let none = await error { _ = try await self.prober.look(Lookup(url: self.server.url("/page"))) }
+        let none = await problem { _ = try await self.prober.look(Lookup(url: self.server.url("/page"))) }
         XCTAssertEqual(none?.kind, .unsupported)
         fake.answer(json: try fixtureJSON("youtube.json", host: "127.0.0.1:1"))
         guard case .media(let info) = try await prober.look(Lookup(url: server.url("/page"))) else { return XCTFail("media") }
@@ -286,12 +240,12 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(info.title, "A film")
         XCTAssertEqual(info.duration!, 6, accuracy: 0.1)
         XCTAssertFalse(info.isLive)
-        XCTAssertEqual(info.qualities.map(\.id), ["v0+a0", "m4a:a0", "mp3:a0"])
+        XCTAssertEqual(info.qualities.map(\.id), ["v0+a0", "m4a:a0", "mp3:a0", "raw:v0", "raw:a0"])
         XCTAssertEqual(info.qualities[0].codecs, "H.264 + AAC")
         XCTAssertNotNil(info.qualities[0].bytes)
         XCTAssertTrue(info.qualities[0].isEstimate)
         server.route("/drm.m3u8") { $1.send(200, "x", "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:1,\na.ts\n#EXT-X-ENDLIST") }
-        let refused = await error { _ = try await self.prober.look(Lookup(url: self.server.url("/drm.m3u8"))) }
+        let refused = await problem { _ = try await self.prober.look(Lookup(url: self.server.url("/drm.m3u8"))) }
         XCTAssertEqual(refused?.kind, .drm)
         server.route("/live.m3u8") { $1.send(200, "x", "#EXTM3U\n#EXTINF:1,\na.ts\n") }
         guard case .media(let live) = try await prober.look(Lookup(url: server.url("/live.m3u8"))) else { return XCTFail("media") }
@@ -315,16 +269,17 @@ final class ProberTests: XCTestCase {
     func testHandsOverTheSessionOnlyWhenAsked() async throws {
         fake.answer("""
         if [ -z "$session" ]; then echo "ERROR: [Instagram] x: login required" >&2; exit 1; fi
-        echo '{"title":"Private","webpage_url":"https://instagram.com/p/x","formats":[{"format_id":"1","ext":"mp4","protocol":"https","url":"http://127.0.0.1:1/x","height":720}]}'
+        cat "$D/private"
         """)
+        fake.save(FakeTool.lines(["title": "Private", "webpage_url": "https://instagram.com/p/x", "formats": [["format_id": "1", "ext": "mp4", "protocol": "https", "url": "http://127.0.0.1:1/x", "height": 720]]]), as: "private")
         let jar = CookieJar([CookieRecord(name: "sessionid", value: "s3cret", domain: ".instagram.com", secure: true)])
         let lookup = Lookup(url: URL(string: "https://www.instagram.com/p/x/")!, context: HTTPContext(headers: ["User-Agent": "Real Browser"], jar: jar))
         let found = try await prober.media(lookup)
-        XCTAssertTrue(found.usedSession)
+        XCTAssertEqual(found.session, jar)
         XCTAssertEqual(fake.calls.count, 2)
         XCTAssertFalse(fake.calls[0].contains("--cookies"))
         XCTAssertTrue(fake.calls[1].contains("--user-agent Real Browser"))
-        XCTAssertTrue(fake.sessions.contains(".instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\ts3cret"))
+        XCTAssertTrue(fake.sessions.contains(".instagram.com\tTRUE\t/\tTRUE\t2147483647\tsessionid\ts3cret"))
         XCTAssertTrue(fake.sessions.hasPrefix("-rw-------"), "only the user may read it")
         let left = try FileManager.default.contentsOfDirectory(atPath: Paths.cache.path).filter { $0.hasPrefix("session") }
         XCTAssertEqual(left, [], "the session must not stay on disk")
@@ -335,7 +290,7 @@ final class ProberTests: XCTestCase {
 
         var options = Prober.Options()
         options.usesSession = false
-        let refused = await error { _ = try await Prober(folder: self.scratch["l2"]).media(lookup, options: options) }
+        let refused = await problem { _ = try await Prober(folder: self.scratch["l2"]).media(lookup, options: options) }
         XCTAssertEqual(refused?.kind, .needsLogin)
     }
 
@@ -360,101 +315,5 @@ final class ProberTests: XCTestCase {
         XCTAssertEqual(single.title, "Only")
         XCTAssertEqual(single.entries, [])
         XCTAssertEqual(single.qualities.count, 3)
-    }
-
-    /// Puts a stand-in for yt-dlp's release on the server and returns its checksum. `needs` is the size its library must have for it to start.
-    private func release(_ version: String, needs size: Int = 0) async throws -> String {
-        let make = scratch["release"], zip = scratch["r.zip"], library = make.appendingPathComponent("_internal/library")
-        try? FileManager.default.removeItem(at: make)
-        try? FileManager.default.removeItem(at: zip)
-        try FileManager.default.createDirectory(at: library.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/ls"), to: library) // on a Mac it has code for two kinds of processor
-        let script = "#!/bin/sh\n[ $(wc -c < \"$(dirname \"$0\")/_internal/library\") -ge \(size) ] || exit 1\necho \(version)\n"
-        try Data(script.utf8).write(to: make.appendingPathComponent("yt-dlp_macos"))
-        #if os(macOS)
-        let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/ditto"), ["-c", "-k", make.path, zip.path])
-        #else
-        let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/python3"), ["-c", "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])", scratch["r"].path, make.path])
-        #endif
-        XCTAssertEqual(made.status, 0, made.errors)
-        server.file("/r/yt-dlp_macos.zip", try Data(contentsOf: zip))
-        let sum = try Crypto.sha256(ofFile: zip)
-        server.route("/r/SHA2-256SUMS") { $1.send(200, "text/plain", sum + "  yt-dlp_macos.zip\n") }
-        return sum
-    }
-    private func size(_ file: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0 }
-
-    func testInstaller() async throws {
-        unsetenv("XDM_YTDLP")
-        setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
-        defer { unsetenv("XDM_YTDLP_RELEASES") }
-        _ = try await release("1.0")
-        let installer = YTDLPInstaller(home: scratch["tools"])
-        let one = try await installer.executable()
-        XCTAssertEqual(installer.version, "1.0")
-        #if os(macOS)
-        let library = size(one.deletingLastPathComponent().appendingPathComponent("_internal/library"))
-        XCTAssertGreaterThan(library, 0)
-        XCTAssertLessThan(library, size(URL(fileURLWithPath: "/bin/ls")), "only code for this processor is kept")
-        #endif
-        let again = try await installer.executable()
-        XCTAssertEqual(again, one)
-        XCTAssertEqual(server.count("/r/yt-dlp_macos.zip"), 1)
-        let soon = try await installer.update()
-        XCTAssertFalse(soon, "checked a moment ago")
-
-        // A release whose archive does not match its checksum must never replace a working version.
-        _ = try await release("2.0-tampered")
-        server.route("/r/SHA2-256SUMS") { $1.send(200, "text/plain", String(repeating: "a", count: 64) + "  yt-dlp_macos.zip\n") }
-        let refused = await error { try await installer.update(force: true) }
-        XCTAssertEqual(refused?.kind, .missingTool)
-        XCTAssertEqual(installer.version, "1.0")
-
-        // This one only runs untouched.
-        _ = try await release("2.0", needs: size(URL(fileURLWithPath: "/bin/ls")))
-        let updated = try await installer.update(force: true)
-        XCTAssertTrue(updated)
-        XCTAssertEqual(installer.version, "2.0")
-        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: one.path), "a download may still be using the old one")
-        _ = try await installer.update(force: true)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: one.path))
-    }
-
-    func testNobodyWaitsForAnInstallation() async throws {
-        unsetenv("XDM_YTDLP")
-        setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
-        defer { unsetenv("XDM_YTDLP_RELEASES") }
-        _ = try await release("1.0")
-        let archive = try Data(contentsOf: scratch["r.zip"]), path = "/r/yt-dlp_macos.zip"
-        server.file(path, archive, .init(rate: archive.count)) // takes a second
-        let installer = YTDLPInstaller(home: scratch["tools"]), one = Task { try await installer.executable() }, two = Task { try await installer.executable() }
-        while server.count(path) == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
-        let start = Date()
-        one.cancel()
-        do { _ = try await one.value; XCTFail("cancelled") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
-        let program = try await two.value
-        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: program.path), "the other one still gets it")
-
-        let new = YTDLPInstaller(home: scratch["other"]), three = Task { try await new.executable() }, before = server.count(path)
-        while server.count(path) == before { try await Task.sleep(nanoseconds: 10_000_000) }
-        await new.stop()
-        do { _ = try await three.value; XCTFail("stopped") } catch { XCTAssertTrue(error is CancellationError) }
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: scratch["other"].path), ["lock"], "nothing half finished stays")
-    }
-
-    func testTwoProcessesInstallOnlyOnce() async throws {
-        unsetenv("XDM_YTDLP")
-        setenv("XDM_YTDLP_RELEASES", server.url("/r").absoluteString, 1)
-        defer { unsetenv("XDM_YTDLP_RELEASES") }
-        _ = try await release("1.0")
-        let home = scratch["tools"]
-        let paths = try await withThrowingTaskGroup(of: URL.self) { group in
-            for _ in 0..<4 { group.addTask { try await YTDLPInstaller(home: home).executable() } }
-            return try await group.reduce(into: Set<URL>()) { $0.insert($1) }
-        }
-        XCTAssertEqual(paths.count, 1)
-        XCTAssertEqual(server.count("/r/yt-dlp_macos.zip"), 1)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path).filter { $0.hasPrefix("staging") }, [])
     }
 }

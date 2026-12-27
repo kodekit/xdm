@@ -137,14 +137,18 @@ public struct CookieJar: Codable, Equatable, Sendable {
         return matching.isEmpty ? nil : matching.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
     }
 
-    /// The cookies.txt format yt-dlp reads with `--cookies`.
+    /// The other cookies win where both have one.
+    func merging(_ other: CookieJar) -> CookieJar { CookieJar(cookies + other.cookies) }
+
+    /// The cookies.txt format that all the tools read.
     public func netscapeFile() -> String {
         var lines = ["# Netscape HTTP Cookie File", ""]
         for c in cookies {
             let clean = { (s: String) in s.replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: "") }
             lines.append([
                 c.hostOnly ? c.domain : "." + c.domain, c.hostOnly ? "FALSE" : "TRUE", c.path, c.secure ? "TRUE" : "FALSE",
-                String(c.expires.flatMap { Int(exactly: $0.rounded()) } ?? 0), clean(c.name), clean(c.value),
+                // A cookie without an end would be over for you-get, so it gets a late one.
+                String(c.expires.flatMap { $0 > 0 ? Int(exactly: $0.rounded()) : nil } ?? 2_147_483_647), clean(c.name), clean(c.value),
             ].joined(separator: "\t"))
         }
         return lines.joined(separator: "\n") + "\n"

@@ -4,14 +4,14 @@ import XCTest
 final class BridgeTests: XCTestCase {
     private var web: TestServer!
     private var scratch: Scratch!
-    private var fake: FakeYTDLP!
+    private var fake: FakeTool!
     private var manager: DownloadManager!
     private var bridge: BridgeServer!
 
     override func setUp() async throws {
         Watchdog.start(for: name)
         (web, scratch) = (TestServer(), Scratch())
-        fake = FakeYTDLP(scratch)
+        fake = FakeTool(scratch)
         useBuiltFFmpeg()
         var settings = Settings()
         settings.folder = scratch["downloads"]

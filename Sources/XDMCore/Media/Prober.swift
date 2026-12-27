@@ -13,17 +13,20 @@ public struct Lookup: Codable, Equatable, Sendable {
     public var wholePlaylist = false
     /// The browser saw a stream's playlist come from here, whatever the address looks like.
     public var isStream = false
+    /// Who is to look. XDM decides if nobody is named: it reads streams by itself and leaves pages to yt-dlp.
+    public var tool: Tool?
 
-    public init(url: URL, context: HTTPContext = HTTPContext(), page: URL? = nil, title: String? = nil) {
+    public init(url: URL, context: HTTPContext = HTTPContext(), page: URL? = nil, title: String? = nil, tool: Tool? = nil) {
         self.url = url
         self.context = context
         self.page = page
         self.title = title
+        self.tool = tool
     }
 }
 
 extension Lookup {
-    var leadsToStream: Bool { isStream || Prober.isPlaylist(url) }
+    var leadsToStream: Bool { tool == nil && (isStream || Prober.isPlaylist(url)) }
 }
 
 public enum Found: Equatable, Sendable {
@@ -36,12 +39,22 @@ struct Details: Codable {
     var info: MediaInfo
     var formats: [MediaFormat]
     var lookup: Lookup
-    var created: Date
-    var usedSession = false
-    /// yt-dlp's own description, which it can download from.
-    var raw: String?
+    var created = Date()
+    /// Who found it. Nil for the streams that XDM reads by itself.
+    var tool: Tool?
+    /// The sign-in that the site insisted on.
+    var session: CookieJar?
+    /// yt-dlp's own description lies next to this. It can download from that later.
+    var hasNotes = false
 
     var picker: FormatPicker { FormatPicker(formats: formats, duration: info.duration) }
+
+    /// How to ask for one of the formats.
+    func context(for format: MediaFormat) -> HTTPContext {
+        var context = format.headers.isEmpty ? lookup.context : HTTPContext(headers: format.headers)
+        if let cookies = format.cookies { context.jar.add(ytdlp: cookies) } else if let session { context.jar = context.jar.merging(session) }
+        return context
+    }
 }
 
 /// Finds out what a link leads to: a plain file, a stream, or a page with videos.
@@ -50,31 +63,34 @@ public actor Prober {
         public var preference = Preference.compatible
         /// Pass the browser's cookies on when a site asks for a sign-in.
         public var usesSession = true
-        public var channel = YTDLPInstaller.Channel.stable
-        /// The user's own yt-dlp options. Some decide whether a page can be read at all.
-        public var arguments: [String] = []
+        public var channel = Tool.Channel.stable
+        /// The user's own options for each tool. Some decide whether a page can be read at all.
+        public var arguments: [Tool: [String]] = [:]
         public init() {}
     }
 
     /// Cookies and headers change all the time without making it a different question.
     private struct Question: Hashable {
-        let url: URL, index: Int?, whole: Bool, preference: Preference
+        let url: URL, tool: Tool?, index: Int?, whole: Bool, preference: Preference
         /// Streams have no title of their own; it comes from the page.
         let title: String?
-        let arguments: [String]
+        let arguments: [String]?
         init(_ l: Lookup, _ o: Options) {
-            (url, index, whole, preference, title, arguments) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference, l.leadsToStream ? l.title : nil, o.arguments)
+            (url, index, whole, preference, title) = (l.url, l.playlistIndex, l.wholePlaylist, o.preference, l.leadsToStream ? l.title : nil)
+            tool = l.leadsToStream ? nil : l.tool ?? .ytdlp
+            arguments = tool.flatMap { o.arguments[$0] }
         }
     }
 
     private let folder: URL
+    let toolbox: Toolbox
     private var recent: [Question: String] = [:]
     private var running: [Question: Task<Details, Error>] = [:]
     /// Sites that turned out to need the browser session.
     private var privateSites: Set<String> = []
 
-    public init(folder: URL = Paths.cache.appendingPathComponent("lookups", isDirectory: true)) {
-        self.folder = folder
+    public init(folder: URL = Paths.cache.appendingPathComponent("lookups", isDirectory: true), toolbox: Toolbox = .shared) {
+        (self.folder, self.toolbox) = (folder, toolbox)
         // Addresses inside stop working after some hours, so old lookups are worthless.
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
@@ -83,7 +99,7 @@ public actor Prober {
     }
 
     public func look(_ lookup: Lookup, options: Options = Options()) async throws -> Found {
-        if !Self.isMediaPage(lookup.url), !lookup.leadsToStream {
+        if lookup.tool == nil, !Self.isMediaPage(lookup.url), !lookup.leadsToStream {
             if let file = try await Self.file(at: lookup) { return .file(file) }
         }
         return .media(try await media(lookup, options: options).info)
@@ -107,7 +123,7 @@ public actor Prober {
     /// Ends all lookups, and with them the programs they started.
     func stop() async {
         running.values.forEach { $0.cancel() }
-        await YTDLPInstaller.shared.stop()
+        await toolbox.stop()
     }
 
     func details(_ token: String) -> Details? {
@@ -115,7 +131,7 @@ public actor Prober {
         return try? JSONDecoder().decode(Details.self, from: data)
     }
 
-    nonisolated func rawFile(_ details: Details) -> URL? { details.raw.map { folder.appendingPathComponent($0) } }
+    nonisolated func notes(_ token: String) -> URL { folder.appendingPathComponent(token + ".info.json") }
     private nonisolated func file(_ token: String) -> URL { folder.appendingPathComponent(token + ".json") }
 
     // MARK: Files
@@ -197,80 +213,37 @@ public actor Prober {
         var info = MediaInfo(token: UUID().uuidString, url: lookup.url, title: lookup.title ?? name, site: site, duration: length)
         info.isLive = media.map { !$0.isComplete } ?? false
         info.qualities = FormatPicker(formats: formats, duration: length, preference: options.preference).qualities()
-        return Details(info: info, formats: formats, lookup: lookup, created: Date())
+        return Details(info: info, formats: formats, lookup: lookup)
     }
 
     // MARK: Pages
 
     private func page(_ lookup: Lookup, _ options: Options) async throws -> Details {
         guard ["http", "https"].contains(lookup.url.scheme?.lowercased() ?? "") else { throw XDMError(.unsupported, "Only web addresses can be downloaded.") }
-        let program = try await YTDLPInstaller.shared.executable(channel: options.channel)
-
-        // Most videos are public. The browser session is only handed over once the site insists on it.
-        let site = lookup.url.host?.lowercased() ?? "", hasSession = options.usesSession && !lookup.context.jar.isEmpty
-        var usesSession = hasSession && privateSites.contains(site)
+        // Most things are public. A sign-in is only handed over once the site insists on it, or if the user wants that.
+        let tool = lookup.tool ?? .ytdlp, site = lookup.url.host?.lowercased() ?? "", saved = SignIns.entry(for: lookup.url)
+        let session = CookieJar(saved?.cookies ?? []).merging(options.usesSession || saved != nil ? lookup.context.jar : CookieJar())
+        var isSignedIn = !session.isEmpty && (saved?.isAlways == true || privateSites.contains(site))
         while true {
+            let errand = Errand(tool, from: toolbox, for: lookup, session: isSignedIn ? session : nil, options), token = UUID().uuidString
             do {
-                let json = try await YTDLP(program: program, for: lookup, withSession: usesSession).describe(lookup.url, playlistIndex: lookup.playlistIndex, wholePlaylist: lookup.wholePlaylist, extra: options.arguments)
-                if usesSession { privateSites.insert(site) }
-                return try await read(json, lookup, options, usesSession)
-            } catch let error as XDMError where error.kind == .needsLogin && hasSession && !usesSession {
-                usesSession = true
-            }
-        }
-    }
-
-    private func read(_ json: [String: Any], _ lookup: Lookup, _ options: Options, _ usedSession: Bool) async throws -> Details {
-        var json = json, entries: [MediaInfo.Entry] = []
-        if json["_type"] as? String == "playlist" {
-            let list = (json["entries"] as? [[String: Any]?] ?? []).compactMap { $0 }
-            guard let first = list.first else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
-            if list.count == 1 || lookup.playlistIndex != nil {
-                guard first["formats"] != nil else {
-                    guard let next = (first["url"] as? String).flatMap(URL.init(string:)), next != lookup.url else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
-                    var inner = lookup
-                    inner.url = next
-                    inner.playlistIndex = nil
-                    return try await page(inner, options)
+                try Paths.ensurePrivateDirectory(folder)
+                let found = try await errand.read(notes: notes(token))
+                if isSignedIn { privateSites.insert(site) }
+                var details = Details(info: found.info, formats: found.formats, lookup: lookup, tool: tool, session: isSignedIn ? session : nil)
+                details.info.token = token
+                details.hasNotes = (try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: notes(token).path)) != nil
+                if details.info.title.isEmpty { details.info.title = lookup.title ?? "Video" }
+                if details.info.entries.isEmpty {
+                    await fillIn(&details)
+                    details.info.qualities = details.formats.contains { $0.number != nil } ? Quality.list(details.formats, isComplete: found.isComplete)
+                        : FormatPicker(formats: details.formats, duration: details.info.duration, preference: options.preference).qualities()
                 }
-                json = first
-            } else {
-                entries = list.enumerated().compactMap { Self.entry($1, index: $0 + 1, of: lookup.url) }
+                return details
+            } catch let error as XDMError where error.kind == .needsLogin && !session.isEmpty && !isSignedIn {
+                isSignedIn = true
             }
         }
-
-        let page = (json["webpage_url"] as? String).flatMap(URL.init(string:)) ?? lookup.url
-        var info = MediaInfo(token: UUID().uuidString, url: page, title: Self.title(json) ?? lookup.title ?? "Video",
-                             site: Self.site(page), uploader: (json["uploader"] ?? json["channel"]) as? String,
-                             duration: (json["duration"] as? NSNumber)?.doubleValue, thumbnail: (json["thumbnail"] as? String).flatMap(URL.init(string:)))
-        info.isLive = json["is_live"] as? Bool ?? false
-        info.entries = entries
-        var details = Details(info: info, formats: [], lookup: lookup, created: Date(), usedSession: usedSession)
-        guard entries.isEmpty else { return details }
-
-        let all = json["formats"] as? [[String: Any]] ?? (json["url"] != nil ? [json] : [])
-        let open = all.filter { !($0["has_drm"] as? Bool ?? false) }
-        if open.isEmpty, !all.isEmpty { throw StreamDownload.drmError }
-        var formats = open.enumerated().compactMap { MediaFormat($1, order: $0) }
-            .filter { $0.proto != "mhtml" && !($0.videoCodec == "none" && $0.audioCodec == "none") }
-        guard !formats.isEmpty else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
-
-        await Self.fillIn(&formats, duration: &details.info.duration)
-        details.formats = formats
-        details.info.qualities = FormatPicker(formats: formats, duration: details.info.duration, preference: options.preference).qualities()
-        if let raw = try? JSONSerialization.data(withJSONObject: json) {
-            details.raw = info.token + ".info.json"
-            try Paths.writePrivate(raw, to: folder.appendingPathComponent(details.raw!))
-        }
-        return details
-    }
-
-    private static func entry(_ j: [String: Any], index: Int, of page: URL) -> MediaInfo.Entry? {
-        // Entries with formats are part of one post; the others are links to videos of their own.
-        let own = j["formats"] == nil ? ((j["url"] ?? j["webpage_url"]) as? String).flatMap(URL.init(string:)) : nil
-        let picture = (j["thumbnail"] as? String) ?? (j["thumbnails"] as? [[String: Any]])?.last?["url"] as? String
-        return MediaInfo.Entry(title: title(j) ?? "Video \(index)", url: own ?? page, index: own == nil ? index : nil,
-                               duration: (j["duration"] as? NSNumber)?.doubleValue, thumbnail: picture.flatMap(URL.init(string:)))
     }
 
     /// `youtube.com` for `www.youtube.com`.
@@ -279,32 +252,19 @@ public actor Prober {
         return ["www.", "m.", "mobile."].first(where: host.hasPrefix).map { String(host.dropFirst($0.count)) } ?? host
     }
 
-    static func title(_ j: [String: Any]) -> String? {
-        guard var title = (j["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
-        // Facebook puts its counters in front of the title.
-        title = title.replacingOccurrences(of: #"^[\d.,]+[KMB]? (views|plays|reactions)( · [\d.,]+[KMB]? \w+)* \| "#, with: "", options: .regularExpression)
-        // Instagram has no titles; the first line of the caption says more than "Video by someone".
-        if title.range(of: #"^(Video|Post|Reel|Story) by \S+$"#, options: .regularExpression) != nil,
-           let caption = (j["description"] as? String)?.split(whereSeparator: \.isNewline).first.map(String.init), !caption.isEmpty {
-            let who = title.components(separatedBy: " by ").last ?? ""
-            title = "\(who) - \(caption.count > 80 ? caption.prefix(80).trimmingCharacters(in: .whitespaces) + "…" : caption)"
-        }
-        return title.count > 150 ? title.prefix(150).trimmingCharacters(in: .whitespaces) + "…" : title
-    }
-
     /// Asks the media servers for what the site did not say: sizes, and the resolution of files that are only called "HD".
-    private static func fillIn(_ formats: inout [MediaFormat], duration: inout Double?) async {
-        let unknown = formats.indices.filter { formats[$0].transport == .file && formats[$0].size == nil && (formats[$0].availableAt ?? 0) <= Date().timeIntervalSince1970 }
+    private func fillIn(_ details: inout Details) async {
+        var formats = details.formats
+        let isGallery = formats.contains { $0.number != nil }, now = Date().timeIntervalSince1970
+        func isNameless(_ i: Int) -> Bool { !isGallery && formats[i].hasVideo && formats[i].height == nil }
+        let unknown = formats.indices.filter { formats[$0].transport == .file && (formats[$0].size == nil || isNameless($0)) && (formats[$0].availableAt ?? 0) <= now }
         // Those without a resolution matter most; the best of the rest are the ones that end up in the menu.
-        let chosen = unknown.filter { formats[$0].hasVideo && formats[$0].height == nil }.prefix(6) + unknown.filter { formats[$0].height != nil || !formats[$0].hasVideo }.suffix(14)
+        let chosen = isGallery ? Array(unknown.prefix(24)) : unknown.filter(isNameless).prefix(6) + unknown.filter { !isNameless($0) }.suffix(14)
         guard !chosen.isEmpty else { return }
         let answers = await withTaskGroup(of: (Int, MP4Header?, Int64?).self) { group in
             for i in chosen {
-                let format = formats[i]
+                let format = formats[i], context = details.context(for: format), needsHeader = isNameless(i)
                 group.addTask {
-                    var context = HTTPContext(headers: format.headers)
-                    if let cookies = format.cookies { context.jar.add(ytdlp: cookies) }
-                    let needsHeader = format.hasVideo && format.height == nil
                     let answer = try? await HTTPFetcher(context: context).fetch(format.url, range: 0..<(needsHeader ? 256 << 10 : 1), timeout: 4)
                     return (i, needsHeader ? answer.flatMap { MP4Header($0.data) } : nil, answer?.response.contentRange?.total)
                 }
@@ -312,16 +272,17 @@ public actor Prober {
             return await group.reduce(into: []) { $0.append($1) }
         }
         for (i, header, size) in answers {
-            formats[i].size = size
+            formats[i].size = size ?? formats[i].size
             guard let header else { continue }
-            duration = duration ?? header.duration
+            details.info.duration = details.info.duration ?? header.duration
             formats[i].width = header.width
             formats[i].height = header.height
             let codecs = header.codecs.map(Codec.init(tag:))
             formats[i].videoCodec = formats[i].videoCodec ?? codecs.first(where: \.isVideo)?.tag ?? "none"
             formats[i].audioCodec = codecs.first { !$0.isVideo && $0.family != .other }?.tag ?? "none"
-            if let size, let length = duration, length > 0, formats[i].bitrate == nil { formats[i].bitrate = Double(size) / 125 / length }
+            if let size, let length = details.info.duration, length > 0, formats[i].bitrate == nil { formats[i].bitrate = Double(size) / 125 / length }
         }
+        details.formats = formats
     }
 }
 

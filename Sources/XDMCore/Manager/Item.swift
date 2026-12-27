@@ -28,8 +28,10 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     public var playlistIndex: Int?
     public var quality: Quality?
     public var thumbnail: URL?
-    /// Options passed on to yt-dlp, which then does the whole download.
-    public var ytdlpOptions: String?
+    /// Who reads the page. XDM decides if nobody is named.
+    public var tool: Tool?
+    /// Options passed on to the tool, which then does the whole download itself.
+    public var options: String?
 
     public var state = State.queued
     public var error: String?
@@ -51,6 +53,11 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     /// Request headers and cookies. Wiped as soon as the download is done.
     var context: HTTPContext
     var token: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, url, source, title, folder, name, page, playlistIndex, quality, thumbnail, tool, options = "ytdlpOptions"
+        case state, error, errorKind, note, received, total, isLive, file, added, finished, isStream, depth, context, token
+    }
 
     public init(url: URL, source: Source = .file, title: String? = nil, folder: URL, context: HTTPContext = HTTPContext()) {
         id = UUID()
@@ -74,7 +81,7 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
 
     public var category: Category {
         if let file { return Category(filename: file.lastPathComponent) }
-        if case .media(let want) = source { return want.kind == .video ? .video : .music }
+        if case .media(let want) = source { return want.kind == .video ? .video : [.file, .all].contains(want.kind) ? .pictures : .music }
         return Category(filename: name ?? title)
     }
 
@@ -105,6 +112,8 @@ public struct Activity: Equatable, Sendable {
     public var finishing: Double?
     /// Playing time recorded so far from a live stream.
     public var recorded: Double?
+    /// How many files of a gallery are done.
+    public var files: Int?
 }
 
 public struct Settings: Codable, Equatable, Sendable {
@@ -117,10 +126,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var speedLimit: Int64 = 0
     public var preference = Preference.compatible
     public var usesBrowserSession = true
-    public var ytdlpChannel = YTDLPInstaller.Channel.stable
-    public var updatesYTDLP = true
-    /// Applied to every media download, which then goes through yt-dlp itself.
-    public var ytdlpOptions = ""
+    public var ytdlpChannel = Tool.Channel.stable
+    public var updatesTools = true
+    /// Applied whenever the tool is used, which then does the whole download itself.
+    public var options: [Tool: String] = [:]
     public var showsNotifications = true
 
     public init() {}
@@ -138,13 +147,20 @@ public struct Settings: Codable, Equatable, Sendable {
         read(.preference, &preference)
         read(.usesBrowserSession, &usesBrowserSession)
         read(.ytdlpChannel, &ytdlpChannel)
-        read(.updatesYTDLP, &updatesYTDLP)
-        read(.ytdlpOptions, &ytdlpOptions)
+        read(.updatesTools, &updatesTools)
+        read(.options, &options)
         read(.showsNotifications, &showsNotifications)
+        // Up to 1.0 there was only yt-dlp.
+        if let old = try? decoder.container(keyedBy: Before.self) {
+            updatesTools = (try? old.decode(Bool.self, forKey: .updatesYTDLP)) ?? updatesTools
+            if let line = try? old.decode(String.self, forKey: .ytdlpOptions), !line.isEmpty { options[.ytdlp] = line }
+        }
         connections = max(1, min(32, connections))
         maximumActive = max(1, min(20, maximumActive))
         speedLimit = max(0, speedLimit)
     }
+
+    private enum Before: String, CodingKey { case updatesYTDLP, ytdlpOptions }
 
     public static func load() -> Settings {
         (try? Data(contentsOf: Paths.settings)).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
@@ -156,9 +172,13 @@ public struct Settings: Codable, Equatable, Sendable {
         try Paths.writePrivate(encoder.encode(self), to: Paths.settings)
     }
 
-    var probing: Prober.Options {
+    /// How to look something up with `tool`.
+    /// - Parameter line: options for this one time.
+    func probing(_ tool: Tool? = nil, _ line: String = "") -> Prober.Options {
         var o = Prober.Options()
-        (o.preference, o.usesSession, o.channel, o.arguments) = (preference, usesBrowserSession, ytdlpChannel, YTDLP.split(ytdlpOptions))
+        (o.preference, o.usesSession, o.channel, o.arguments) = (preference, usesBrowserSession, ytdlpChannel, options.mapValues(Command.split))
+        o.arguments[tool ?? .ytdlp, default: []] += Command.split(line)
+        o.arguments = o.arguments.filter { !$0.value.isEmpty }
         return o
     }
 }

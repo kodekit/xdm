@@ -22,6 +22,11 @@ public enum Filename {
         return stem.trimmingCharacters(in: outside) + keep
     }
 
+    /// Cuts a long text off at `limit` characters.
+    static func shorten(_ text: String, to limit: Int) -> String {
+        text.count > limit ? text.prefix(limit).trimmingCharacters(in: .whitespaces) + "…" : text
+    }
+
     /// `get.php` is the program that hands a file out, not the file.
     private static let programs: Set<String> = ["php", "asp", "aspx", "ashx", "jsp", "cgi", "do", "action"]
 
@@ -99,11 +104,12 @@ public enum Filename {
 
 /// The sidebar groups, decided by file extension.
 public enum Category: String, Codable, CaseIterable, Sendable {
-    case video, music, documents, programs, archives, other
+    case video, music, pictures, documents, programs, archives, other
 
     private static let table: [Category: Set<String>] = [
-        .video: ["mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "wmv", "mpg", "mpeg", "3gp", "ts", "m2ts", "ogv"],
-        .music: ["mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "aif", "m4b"],
+        .video: ["mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "f4v", "wmv", "asf", "mpg", "mpeg", "vob", "3gp", "3g2", "ts", "mts", "m2ts", "ogv", "mxf", "rm", "rmvb"],
+        .music: ["mp3", "m4a", "aac", "flac", "wav", "ogg", "oga", "opus", "wma", "aiff", "aif", "caf", "m4b", "m4r", "mka", "weba", "ac3", "eac3", "ac4", "dts", "thd", "mp2", "wv", "tta", "ape", "amr", "spx"],
+        .pictures: ["jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "heic", "heif", "jxl", "bmp", "tif", "tiff", "svg", "ico", "psd"],
         .documents: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "epub", "csv", "pages", "numbers", "key", "srt", "vtt"],
         .programs: ["dmg", "pkg", "app", "exe", "msi", "deb", "rpm", "apk", "jar", "iso", "xip"],
         .archives: ["zip", "rar", "7z", "gz", "tar", "tgz", "bz2", "xz", "zst"],

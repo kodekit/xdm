@@ -6,7 +6,7 @@ final class TransportTests: XCTestCase {
     private var server: TestServer!
     private var scratch: Scratch!
 
-    override func setUp() { Watchdog.start(for: name); server = TestServer(); scratch = Scratch() }
+    override func setUp() { Watchdog.start(for: name); server = TestServer(); scratch = Scratch(); Roads.forgetAll() }
     override func tearDown() { Watchdog.stop(); Roads.isForAll.with { $0 = false } }
 
     private func status(of body: () async throws -> Void) async -> Int? {

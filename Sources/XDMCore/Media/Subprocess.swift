@@ -15,15 +15,16 @@ public enum Subprocess {
     private static let launching = NSLock()
     private struct State { var pid: pid_t = 0; var isRunning = false; var isCancelled = false }
 
-    /// - Parameter onLine: receives standard output line by line; the lines are then not collected.
-    public static func run(_ executable: URL, _ arguments: [String], environment: [String: String] = [:],
-                           onLine: (@Sendable (String) -> Void)? = nil) async throws -> Result {
+    /// - Parameter onLine: receives standard output line by line; the lines are then not collected. An error from it
+    ///   ends the program and is passed on.
+    public static func run(_ executable: URL, _ arguments: [String], environment: [String: String] = [:], in folder: URL? = nil,
+                           onLine: (@Sendable (String) throws -> Void)? = nil) async throws -> Result {
         let state = Locked(State())
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // Reading blocks, so it gets threads of its own instead of occupying the shared pool.
                 Thread.detachNewThread {
-                    continuation.resume(with: Swift.Result { try execute(executable, arguments, environment, state, onLine) })
+                    continuation.resume(with: Swift.Result { try execute(executable, arguments, environment, folder, state, onLine) })
                 }
             }
         } onCancel: {
@@ -40,8 +41,8 @@ public enum Subprocess {
         }
     }
 
-    private static func execute(_ executable: URL, _ arguments: [String], _ extra: [String: String],
-                                _ state: Locked<State>, _ onLine: (@Sendable (String) -> Void)?) throws -> Result {
+    private static func execute(_ executable: URL, _ arguments: [String], _ extra: [String: String], _ folder: URL?,
+                                _ state: Locked<State>, _ onLine: (@Sendable (String) throws -> Void)?) throws -> Result {
         // One at a time, so that no process inherits a pipe that was just opened for another.
         launching.lock()
         var isLaunching = true
@@ -62,6 +63,7 @@ public enum Subprocess {
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, out[1], 1)
         posix_spawn_file_actions_adddup2(&actions, err[1], 2)
+        if let folder { posix_spawn_file_actions_addchdir_np(&actions, folder.path) }
         posix_spawnattr_setpgroup(&attributes, 0)
         // XDM ignores some signals. A tool that inherited that would not notice when it is told to stop.
         var defaults = sigset_t(), blocked = sigset_t()
@@ -104,17 +106,26 @@ public enum Subprocess {
             read(errorPipe) { chunk in errors.with { $0.append(chunk) } }
             errorsDone.signal()
         }
-        var output = Data()
+        var output = Data(), refusal: Error?
         if let onLine {
-            var partial = Data()
-            read(out[0]) { chunk in
-                partial.append(chunk)
-                while let end = partial.firstIndex(of: 10) {
-                    onLine(String(decoding: partial[partial.startIndex..<end], as: UTF8.self))
-                    partial = Data(partial[(end + 1)...])
+            func pass(_ line: Data) {
+                guard refusal == nil else { return }
+                do { try onLine(String(decoding: line, as: UTF8.self)) } catch {
+                    refusal = error
+                    terminate(state)
                 }
             }
-            if !partial.isEmpty { onLine(String(decoding: partial, as: UTF8.self)) }
+            var partial = Data()
+            read(out[0]) { chunk in
+                var rest = chunk
+                while let end = rest.firstIndex(of: 10) {
+                    pass(partial + rest[..<end])
+                    partial.removeAll()
+                    rest = rest[(end + 1)...]
+                }
+                partial += rest
+            }
+            if !partial.isEmpty { pass(partial) }
         } else {
             read(out[0]) { output.append($0) }
         }
@@ -126,6 +137,7 @@ public enum Subprocess {
         while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1, errno == EINTR {}
         state.with { $0.isRunning = false }
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
+        if let refusal { throw refusal }
         if state.current.isCancelled { throw CancellationError() }
         let signal = status & 0x7f
         return Result(status: signal == 0 ? (status >> 8) & 0xff : 128 + signal, output: output, errors: String(decoding: errors.current, as: UTF8.self))

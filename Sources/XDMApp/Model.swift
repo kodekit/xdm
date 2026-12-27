@@ -55,19 +55,19 @@ final class Model {
         guard !isUpdatingTool else { return }
         isUpdatingTool = true
         toolError = nil
-        let settings = settings, installer = YTDLPInstaller.shared
+        let settings = settings, toolbox = Toolbox.shared
         Task {
             let watch = Task {
                 while !Task.isCancelled {
-                    if installing != installer.progress { installing = installer.progress; tell() }
+                    if installing != toolbox.installing.values.first { installing = toolbox.installing.values.first; tell() }
                     try? await Task.sleep(nanoseconds: 300_000_000)
                 }
             }
             do {
-                if force || settings.updatesYTDLP {
-                    try await installer.update(channel: settings.ytdlpChannel, force: force)
+                if force || settings.updatesTools {
+                    try await toolbox.update(.ytdlp, settings.ytdlpChannel, force: force)
                 } else {
-                    _ = try await installer.executable(channel: settings.ytdlpChannel)
+                    try await toolbox.install(.ytdlp, settings.ytdlpChannel)
                 }
             } catch { toolError = error.localizedDescription }
             watch.cancel()

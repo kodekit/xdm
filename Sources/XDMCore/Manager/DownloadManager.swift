@@ -74,10 +74,8 @@ public actor DownloadManager {
     public nonisolated func whenFinished(_ body: @escaping @Sendable (Item) -> Void) { onFinish.with { $0 = body } }
 
     /// What a link offers, for choosing before anything is added to the list.
-    public func look(_ link: URL, ytdlpOptions: String = "") async throws -> Found {
-        var options = settings.probing
-        options.arguments += YTDLP.split(ytdlpOptions)
-        return try await prober.look(Lookup(url: link), options: options)
+    public func look(_ lookup: Lookup, options line: String = "") async throws -> Found {
+        try await prober.look(lookup, options: settings.probing(lookup.tool, line))
     }
 
     // MARK: Commands
@@ -245,7 +243,8 @@ public actor DownloadManager {
                 var child = Item(url: entry.url, source: parent.source, title: entry.title, folder: folder, context: parent.context)
                 // All videos of a post have its title. Numbers keep them in order.
                 if sameTitle[entry.title] != nil { child.name = Filename.sanitize(entry.title, limit: 180) + " \(n + 1)" }
-                (child.page, child.playlistIndex, child.thumbnail, child.ytdlpOptions) = (parent.page ?? info.url, entry.index, entry.thumbnail, parent.ytdlpOptions)
+                (child.page, child.playlistIndex, child.thumbnail) = (parent.page ?? info.url, entry.index, entry.thumbnail)
+                (child.tool, child.options) = (parent.tool, parent.options)
                 child.depth = (parent.depth ?? 0) + 1
                 child.state = .queued
                 items.insert(child, at: min(i, items.count))

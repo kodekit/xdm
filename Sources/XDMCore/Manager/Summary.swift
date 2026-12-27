@@ -10,6 +10,7 @@ extension Item {
         case .downloading:
             guard let a = activity else { return "Starting…" }
             if isLive || a.recorded != nil { return join("Recording", a.recorded.map(Format.clock), Format.bytes(a.received), Format.speed(a.speed)) }
+            if let files = a.files, a.total == nil { return join("\(files) \(files == 1 ? "file" : "files")", Format.bytes(a.received), Format.speed(a.speed)) }
             let isMoving = a.speed >= 1
             return join(amount(a.received, a.total, isEstimate: a.isEstimate), a.fraction.map { "\(Int($0 * 100)) %" }, isMoving ? Format.speed(a.speed) : "Waiting for the server",
                         isMoving ? a.secondsLeft.map { Format.duration($0) + " left" } : nil, a.connections > 1 ? "\(a.connections) connections" : nil)

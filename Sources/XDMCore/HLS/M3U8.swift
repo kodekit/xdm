@@ -274,19 +274,24 @@ public struct Codec: Equatable, Sendable {
     public let tag: String
     public init(tag: String) { self.tag = tag.lowercased() }
 
-    public enum Family: String, Sendable { case h264, hevc, av1, vp9, vp8, dolbyVision, aac, opus, vorbis, mp3, ac3, eac3, flac, other }
+    public enum Family: String, Sendable {
+        case h264, hevc, vvc, av1, vp9, vp8, dolbyVision, mpeg4, mpeg2, theora, prores
+        case aac, opus, vorbis, mp3, mp2, ac3, eac3, ac4, dts, truehd, flac, alac, pcm, other
+    }
 
     public var family: Family {
         let prefixes: [(String, Family)] = [
             ("avc", .h264), ("h264", .h264), ("hvc1", .hevc), ("hev1", .hevc), ("hevc", .hevc), ("h265", .hevc),
-            ("dvh1", .dolbyVision), ("dvhe", .dolbyVision), ("av01", .av1), ("av1", .av1), ("vp09", .vp9), ("vp9", .vp9), ("vp08", .vp8), ("vp8", .vp8),
+            ("vvc", .vvc), ("vvi1", .vvc), ("h266", .vvc), ("dvh1", .dolbyVision), ("dvhe", .dolbyVision), ("av01", .av1), ("av1", .av1), ("vp09", .vp9), ("vp9", .vp9), ("vp08", .vp8), ("vp8", .vp8),
             ("mp4a.40.34", .mp3), ("mp4a.6b", .mp3), ("mp4a.69", .mp3), ("mp4a", .aac), ("aac", .aac), ("opus", .opus), ("vorbis", .vorbis),
-            ("mp3", .mp3), ("ec-3", .eac3), ("eac3", .eac3), ("ac-3", .ac3), ("ac3", .ac3), ("flac", .flac),
+            ("mp3", .mp3), ("mp2", .mp2), ("ec-3", .eac3), ("eac3", .eac3), ("ac-3", .ac3), ("ac3", .ac3), ("ac-4", .ac4), ("flac", .flac), ("alac", .alac),
+            ("dts", .dts), ("mlpa", .truehd), ("truehd", .truehd), ("pcm", .pcm), ("lpcm", .pcm),
+            ("mp4v", .mpeg4), ("mpeg4", .mpeg4), ("xvid", .mpeg4), ("divx", .mpeg4), ("mpeg2", .mpeg2), ("theora", .theora), ("prores", .prores),
         ]
         return prefixes.first { tag.hasPrefix($0.0) }?.1 ?? .other
     }
 
-    public var isVideo: Bool { [.h264, .hevc, .av1, .vp9, .vp8, .dolbyVision].contains(family) }
+    public var isVideo: Bool { [.h264, .hevc, .vvc, .av1, .vp9, .vp8, .dolbyVision, .mpeg4, .mpeg2, .theora, .prores].contains(family) }
 
     public var name: String {
         switch family {
@@ -303,6 +308,17 @@ public struct Codec: Equatable, Sendable {
         case .ac3: return "Dolby Digital"
         case .eac3: return "Dolby Digital+"
         case .flac: return "FLAC"
+        case .vvc: return "H.266"
+        case .mpeg4: return "MPEG-4"
+        case .mpeg2: return "MPEG-2"
+        case .theora: return "Theora"
+        case .prores: return "ProRes"
+        case .mp2: return "MP2"
+        case .ac4: return "Dolby AC-4"
+        case .dts: return "DTS"
+        case .truehd: return "Dolby TrueHD"
+        case .alac: return "Apple Lossless"
+        case .pcm: return "PCM"
         case .other: return tag.uppercased()
         }
     }

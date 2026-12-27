@@ -21,6 +21,7 @@ enum Filter: Equatable {
         case .finished: return ("Finished", "checkmark.circle")
         case .kind(.video): return ("Videos", "film")
         case .kind(.music): return ("Music", "music.note")
+        case .kind(.pictures): return ("Pictures", "photo")
         case .kind(.documents): return ("Documents", "doc.text")
         case .kind(.programs): return ("Programs", "app.badge")
         case .kind(.archives): return ("Archives", "archivebox")

@@ -4,19 +4,22 @@ import XDMCore
 // xdm: the download engine on the command line.
 
 let usage = """
-usage: xdm look <link>                 show what a link offers
+usage: xdm look <link> [-w <tool>]     show what a link offers
        xdm get <link> [options]        download it here and now
        xdm add <link> ...              hand links to the running app
-       xdm update                      install or update yt-dlp
+       xdm run <tool> [arguments]      run yt-dlp, lux, you-get or gallery-dl by hand
+       xdm tools                       show what is installed
+       xdm tools install <name> ...    also: remove, and update, for all if none is named
 
 options for get:
-  -q, --quality <1080|720|best|m4a|mp3>   for videos (default: best)
+  -q, --quality <1080|720|best|audio|m4a|mp3|all>   or what `look` shows in brackets (default: best)
+  -w, --with <tool>                       who reads the page (default: yt-dlp)
   -o, --to <folder>                       default: the current folder
   -n, --name <name>                       default: the name the site gives
   -c, --connections <1-32>                default: 8
   -l, --limit <bytes per second>          default: none
   -r, --referer <page>                    the page the link is on
-      --options "<yt-dlp options>"        let yt-dlp do the download, with these options
+      --options "<options>"               let the tool do the download, with these options
 """
 
 func fail(_ message: String) -> Never {
@@ -30,10 +33,10 @@ func show(_ found: Found) {
         print("File: \(f.filename)  \(f.total.map(Format.bytes) ?? "unknown size")\(f.resumable ? "" : "  (cannot be resumed)")")
     case .media(let m):
         print("\(m.title)\n\(m.site)\(m.uploader.map { " · \($0)" } ?? "")\(m.duration.map { " · " + Format.clock($0) } ?? "")\(m.isLive ? " · live" : "")")
+        func column(_ text: String, _ width: Int) -> String { text.count < width ? text.padding(toLength: width, withPad: " ", startingAt: 0) : text + " " }
         for q in m.qualities {
-            let size = q.bytes.map { (q.isEstimate ? "~" : "") + Format.bytes($0) } ?? ""
-            print("  \(q.isAlternate ? "·" : " ") \(q.label.padding(toLength: 12, withPad: " ", startingAt: 0))\(q.container.uppercased().padding(toLength: 6, withPad: " ", startingAt: 0))"
-                + "\(size.padding(toLength: 10, withPad: " ", startingAt: 0))\(q.codecs)\(q.isSilent ? " (no sound)" : "")  [\(q.id)]")
+            let size = q.bytes.map { (q.isEstimate ? "~" : "") + Format.bytes($0) } ?? "", details = [q.codecs, q.name ?? "", q.isSilent ? "no sound" : ""].filter { !$0.isEmpty }
+            print("  \(q.isTrack ? "-" : q.isAlternate ? "·" : " ") " + column(q.label, 12) + column(q.container.uppercased(), 6) + column(size, 10) + details.joined(separator: " · ") + "  [\(q.id)]")
         }
         for (n, e) in m.entries.enumerated() { print("  \(n + 1). \(e.title)\(e.duration.map { "  " + Format.clock($0) } ?? "")") }
     }
@@ -50,31 +53,56 @@ func option(_ names: String...) -> String? {
     return value
 }
 
+func tool(_ name: String) -> Tool {
+    guard let tool = Tool(rawValue: name.lowercased()) else { fail("Unknown tool: \(name). There are \(Tool.allCases.map(\.rawValue).joined(separator: ", ")).") }
+    return tool
+}
+
+/// Shows on one line how far something is, as long as somebody is watching.
+func progress(_ line: String) {
+    if isatty(2) == 1 { FileHandle.standardError.write(Data("\r\u{1B}[K\(line)".utf8)) }
+}
+
+/// Reports what gets installed along the way.
+func watchInstallations() -> Task<Void, Error> {
+    Task {
+        while true {
+            if let (package, done) = Toolbox.shared.installing.first { progress("Installing \(package.name)… \(Int(done * 100)) %") }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+    }
+}
+
 switch command {
 case "look", "get":
     let quality = option("-q", "--quality") ?? "best", folder = URL(fileURLWithPath: option("-o", "--to") ?? ".", isDirectory: true).standardizedFileURL
-    let name = option("-n", "--name"), referer = option("-r", "--referer"), ytdlp = option("--options")
+    let name = option("-n", "--name"), referer = option("-r", "--referer"), options = option("--options"), with = option("-w", "--with").map(tool)
     var settings = Settings()
     settings.folder = folder
     if let c = option("-c", "--connections").flatMap({ Int($0) }) { settings.connections = max(1, min(32, c)) }
     if let l = option("-l", "--limit").flatMap({ Int64($0) }) { settings.speedLimit = l }
     guard arguments.count == 1, let url = URL(string: arguments[0]), url.scheme != nil else { fail(usage) }
-    var lookup = Lookup(url: url)
+    var lookup = Lookup(url: url, tool: with)
     if let referer { lookup.context.headers["Referer"] = referer; lookup.page = URL(string: referer) }
     let store = FileManager.default.temporaryDirectory.appendingPathComponent("xdm-\(UUID().uuidString).json")
     let manager = DownloadManager(settings: settings, store: store)
     do {
-        let found = try await manager.prober.look(lookup)
+        let watch = watchInstallations(), found = try await manager.look(lookup, options: options ?? "")
+        watch.cancel()
+        progress("")
         if command == "look" { show(found); exit(0) }
-        let want: Want
-        switch quality.lowercased() {
-        case "best": want = Want()
-        case "mp3": want = Want(.mp3)
-        case "m4a": want = Want(.m4a)
-        default:
-            guard let height = Int(quality.lowercased().replacingOccurrences(of: "p", with: "")) else { fail("Unknown quality: \(quality)") }
+        var rows: [Quality] = []
+        if case .media(let info) = found { rows = info.qualities }
+        let want: Want, word = quality.lowercased(), height = Int(word.hasSuffix("p") ? String(word.dropLast()) : word).flatMap { $0 >= 100 ? $0 : nil }
+        if word == "best" {
+            want = Want(rows.first?.kind == .all ? .all : .video)
+        } else if let height, rows.isEmpty || rows.contains(where: { $0.height == height }) || !rows.contains(where: { $0.id == quality }) {
             want = Want(height: height)
-        }
+        } else if let exact = rows.first(where: { $0.id == quality }) {
+            want = Want(exact.kind == .all ? .all : exact.kind == .file ? .file : exact.kind == .audio ? .audio : .video, id: exact.id)
+        } else if let kind = Want.Kind(rawValue: word), kind != .file {
+            want = Want(kind)
+        } else { fail("Unknown quality: \(quality)") }
         var item: Item
         switch found {
         case .file(let info): item = Item(url: url, title: info.filename, folder: folder, context: lookup.context)
@@ -82,7 +110,7 @@ case "look", "get":
         }
         item.name = name
         item.page = lookup.page
-        item.ytdlpOptions = ytdlp
+        (item.tool, item.options) = (with, options)
         await manager.add(item)
         // Control-C ends a recording, which is kept. Of any other download nothing stays behind.
         let interruptions = [SIGINT, SIGTERM, SIGHUP].map { number -> DispatchSourceSignal in
@@ -108,10 +136,10 @@ case "look", "get":
                 let share = a.fraction.map { String(format: "%5.1f%%", $0 * 100) } ?? "      "
                 let line = item.state == .finishing ? "Finishing…" : item.state == .looking ? "Looking…"
                     : "\(share)  \(Format.bytes(a.received))  \(Format.speed(a.speed))  \(a.connections) connections  \(a.secondsLeft.map(Format.duration) ?? "")"
-                FileHandle.standardError.write(Data("\r\u{1B}[K\(line)".utf8))
+                progress(line)
             }
             guard now.items.allSatisfy({ !$0.state.isActive && $0.state != .queued }) else { continue }
-            FileHandle.standardError.write(Data("\r\u{1B}[K".utf8))
+            progress("")
             for item in now.items.reversed() {
                 if let file = item.file { print(file.path); item.note.map { print("Note: \($0)") } } else { print("Failed: \(item.title): \(item.error ?? "")") }
             }
@@ -142,10 +170,36 @@ case "serve": // the app without its window, for tests
         stop.resume()
         while true { try await Task.sleep(nanoseconds: 1_000_000_000_000) }
     } catch { fail(error.localizedDescription) }
-case "update":
+case "run":
+    guard let name = arguments.first else { fail(usage) }
     do {
-        let changed = try await YTDLPInstaller.shared.update(force: true)
-        print("yt-dlp \(YTDLPInstaller.shared.version ?? "?")\(changed ? " installed" : " is up to date")")
+        let watch = watchInstallations(), tool = tool(name), command = try await Toolbox.shared.command(for: tool, channel: Settings.load().ytdlpChannel)
+        watch.cancel()
+        progress("")
+        command.replaceThisProcess(with: Array(arguments.dropFirst()))
+        fail("\(tool.name) could not be started.")
+    } catch { fail(error.localizedDescription) }
+case "tools", "update":
+    let action = command == "update" ? "update" : arguments.isEmpty ? "list" : arguments.removeFirst(), toolbox = Toolbox.shared
+    let packages = arguments.map { name -> Package in
+        guard let package = Package(rawValue: name.lowercased()) else { fail("Unknown: \(name). There are \(Package.allCases.map(\.rawValue).joined(separator: ", ")).") }
+        return package
+    }
+    do {
+        let watch = watchInstallations(), channel = Settings.load().ytdlpChannel
+        switch action {
+        case "install" where !packages.isEmpty: for package in packages { try await toolbox.install(package, channel) }
+        case "remove" where !packages.isEmpty: for package in packages { try await toolbox.remove(package) }
+        case "update": for package in packages.isEmpty ? Package.allCases.filter({ toolbox.version(of: $0) != nil }) : packages { try await toolbox.update(package, channel, force: true) }
+        case "list": break
+        default: fail(usage)
+        }
+        watch.cancel()
+        progress("")
+        for package in Package.allCases {
+            let version = toolbox.version(of: package) ?? "-", size = toolbox.size(of: package).map(Format.bytes) ?? ""
+            print(package.name.padding(toLength: 12, withPad: " ", startingAt: 0) + version.padding(toLength: 28, withPad: " ", startingAt: 0) + size.padding(toLength: 10, withPad: " ", startingAt: 0) + package.summary)
+        }
     } catch { fail(error.localizedDescription) }
 default: print(usage)
 }

@@ -23,7 +23,7 @@ final class Transfer: @unchecked Sendable {
     private enum Part {
         case file(HTTPDownload)
         case stream(StreamDownload)
-        case external(Locked<YTDLP.Progress>)
+        case external(Locked<Errand.Progress>)
     }
 
     private let item: Item
@@ -86,8 +86,8 @@ final class Transfer: @unchecked Sendable {
         var details = try await lookUp(want, fresh: false)
         if !details.info.entries.isEmpty { return .several(details.info) }
 
-        let options = [settings.ytdlpOptions, item.ytdlpOptions ?? ""].joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        if options.isEmpty {
+        // Options can mean anything, so the tool they are for has to do the whole job.
+        if probing.arguments[details.tool ?? .ytdlp] == nil, want.kind != .all {
             var renewals = 0
             while true {
                 let choice = try choose(want, details)
@@ -95,12 +95,12 @@ final class Transfer: @unchecked Sendable {
                 let formats = details.picker.formats(for: choice)
                 guard !formats.isEmpty, formats.allSatisfy({ $0.transport != .other }) else { break }
                 do {
-                    return try await fetch(formats, choice, want, details, in: work)
+                    return choice.kind == .file ? try await single(formats[0], details, in: work) : try await fetch(formats, choice, details, in: work)
                 } catch let error as XDMError where [.expired, .needsLogin, .http].contains(error.kind) {
                     // Signed addresses last a few hours. New ones carry on with the parts already here.
                     renewals += 1
                     guard renewals <= 2 else {
-                        guard details.raw != nil else { throw error }
+                        guard details.tool != nil else { throw error }
                         break
                     }
                     details = try await lookUp(want, fresh: true)
@@ -108,13 +108,14 @@ final class Transfer: @unchecked Sendable {
                 }
             }
         }
-        return try await external(want, details, options: YTDLP.split(options), in: work)
+        return try await external(want, details, in: work)
     }
 
     private var lookup: Lookup {
         var lookup = Lookup(url: item.url, context: item.context, page: item.page, title: item.title == Item.placeholder(for: item.url) ? nil : item.title)
         lookup.playlistIndex = item.playlistIndex
         lookup.isStream = item.isStream ?? false
+        lookup.tool = item.tool
         return lookup
     }
 
@@ -124,21 +125,31 @@ final class Transfer: @unchecked Sendable {
         return try await prober.media(lookup, options: probing, fresh: fresh)
     }
 
-    private var probing: Prober.Options {
-        var options = settings.probing
-        options.arguments += YTDLP.split(item.ytdlpOptions ?? "")
-        return options
-    }
+    private var probing: Prober.Options { settings.probing(item.tool, item.options ?? "") }
 
     private func choose(_ want: Want, _ details: Details) throws -> Quality {
         var want = want
         // After a renewal the same format may go by another name; the height finds it again.
         if want.height == nil, let before = item.quality { want.height = before.height }
-        guard let choice = FormatPicker.select(want, from: details.info.qualities) else { throw XDMError(.unsupported, "No downloadable video was found on this page.") }
+        guard let choice = FormatPicker.select(want, from: details.info.qualities, before: item.quality) else {
+            throw XDMError(.unsupported, want.kind == .file ? "The file is not on this page any more." : "No downloadable video was found on this page.")
+        }
         return choice
     }
 
-    private func fetch(_ formats: [MediaFormat], _ choice: Quality, _ want: Want, _ details: Details, in work: URL) async throws -> Outcome {
+    /// One file of a gallery, which stays as it is.
+    private func single(_ format: MediaFormat, _ details: Details, in work: URL) async throws -> Outcome {
+        await report(.downloading)
+        guard case .file(let download) = part(format, settings.connections, details, in: work) else { throw XDMError(.unsupported, "This kind of file is not supported.") }
+        parts.with { $0 = [.file(download)] }
+        let info: HTTPDownload.Info
+        do { info = try await download.run() } catch is HTTPDownload.IsWebPage { throw XDMError(.expired, "The server sent a web page instead of the file.") }
+        let ext = format.ext.isEmpty ? (info.filename as NSString).pathExtension : format.ext
+        let base = item.name.map(Self.removingMediaExtension) ?? Filename.sanitize(format.name ?? "\(details.info.title) \(format.number ?? 1)")
+        return .finished(try deliver(Self.partFile(format, in: work), as: ext.isEmpty ? base : base + "." + ext), note: nil)
+    }
+
+    private func fetch(_ formats: [MediaFormat], _ choice: Quality, _ details: Details, in work: URL) async throws -> Outcome {
         if let ready = formats.compactMap(\.availableAt).max() {
             let wait = ready - Date().timeIntervalSince1970
             if wait > 0 { try await Task.sleep(nanoseconds: UInt64(min(wait + 0.5, 60) * 1e9)) }
@@ -165,15 +176,13 @@ final class Transfer: @unchecked Sendable {
             }
             for try await track in group { tracks.append(track) }
         }
-        return try await finish(tracks.sorted { $0.0 < $1.0 }.map(\.1), formats, choice, want, details, in: work)
+        return try await finish(tracks.sorted { $0.0 < $1.0 }.map(\.1), formats, choice, details, in: work)
     }
 
     private static func partFile(_ format: MediaFormat, in work: URL) -> URL { work.appendingPathComponent(Filename.sanitize("track-" + format.id)) }
 
     private func part(_ format: MediaFormat, _ connections: Int, _ details: Details, in work: URL) -> Part {
-        var context = format.headers.isEmpty ? details.lookup.context : HTTPContext(headers: format.headers)
-        if let cookies = format.cookies { context.jar.add(ytdlp: cookies) }
-        let target = Self.partFile(format, in: work)
+        let context = details.context(for: format), target = Self.partFile(format, in: work)
         switch format.transport {
         case .hls: return .stream(StreamDownload(source: .playlist(format.url), context: context, folder: target, connections: connections, limiter: limiter))
         case .fragments: return .stream(StreamDownload(source: .fragments(format.fragments ?? []), context: context, folder: target, connections: connections, limiter: limiter))
@@ -182,22 +191,23 @@ final class Transfer: @unchecked Sendable {
         }
     }
 
-    private func finish(_ tracks: [StreamDownload.Track], _ formats: [MediaFormat], _ choice: Quality, _ want: Want, _ details: Details, in work: URL) async throws -> Outcome {
+    private func finish(_ tracks: [StreamDownload.Track], _ formats: [MediaFormat], _ choice: Quality, _ details: Details, in work: URL) async throws -> Outcome {
         let base = item.name.map { Self.removingMediaExtension($0) } ?? Filename.sanitize(details.info.title)
         let missing = tracks.reduce(0) { $0 + $1.missing }
         var note = missing > 0 ? "\(missing) \(missing == 1 ? "part was" : "parts were") missing on the server." : nil
 
         // A complete file in the right format needs no further work.
-        if choice.kind == .video, tracks.count == 1, formats[0].transport == .file {
+        let isOriginal = choice.isTrack || choice.kind == .video || choice.container == formats[0].ext && choice.container != "m4a"
+        if tracks.count == 1, formats[0].transport == .file, isOriginal, !choice.isConverted {
             return .finished(try deliver(tracks[0].inputs[0], as: base + "." + choice.container), note: note)
         }
         await report(.finishing)
         finishing.with { $0 = 0 }
-        let output: FFmpeg.Output = choice.kind == .video ? .video(container: choice.container) : choice.id.hasPrefix("mp3:") ? .mp3 : .m4a
+        let output: FFmpeg.Output = choice.kind == .video ? .video(container: choice.container) : choice.isConverted ? .mp3 : .sound(container: choice.container)
         let expected = tracks.map(\.duration).max() ?? 0
-        let result = try await FFmpeg(program: Tools.requireFFmpeg()).run(
-            tracks, to: work.appendingPathComponent("finished." + choice.container), as: output,
-            metadata: ["title": details.info.title, "artist": details.info.uploader ?? ""], isHEVC: formats.contains { $0.video == .hevc }) { [finishing] seconds in
+        let result = try await FFmpeg(program: Helpers.requireFFmpeg()).run(
+            tracks, to: work.appendingPathComponent("finished." + choice.container), as: output, codecs: formats.flatMap { [$0.video, $0.audio] }.compactMap { $0 },
+            metadata: ["title": details.info.title, "artist": details.info.uploader ?? ""]) { [finishing] seconds in
                 if expected > 0 { finishing.with { $0 = min(1, seconds / expected) } }
             }
         if expected > 10, result.seconds < expected * 0.9 {
@@ -206,35 +216,39 @@ final class Transfer: @unchecked Sendable {
         return .finished(try deliver(result.file, as: base + "." + result.file.pathExtension), note: note)
     }
 
-    /// Hands the whole job to yt-dlp.
-    private func external(_ want: Want, _ details: Details, options: [String], in work: URL) async throws -> Outcome {
-        guard details.raw != nil || !options.isEmpty else { throw XDMError(.unsupported, "This kind of stream is not supported.") }
-        let choice = try choose(want, details)
+    /// Hands the whole job to the tool that found it.
+    private func external(_ want: Want, _ details: Details, in work: URL) async throws -> Outcome {
+        guard details.tool != nil || probing.arguments[.ytdlp] != nil else { throw XDMError(.unsupported, "This kind of stream is not supported.") }
+        var choice = try choose(want, details)
         await report(.resolved(details.info, choice))
         await report(.downloading)
-        let progress = Locked(YTDLP.Progress())
+        let progress = Locked(Errand.Progress())
         parts.with { $0 = [.external(progress)] }
-        let tool = YTDLP(program: try await YTDLPInstaller.shared.executable(channel: settings.ytdlpChannel), for: lookup, withSession: details.usedSession)
-        let known = details.created > Date().addingTimeInterval(-3600) ? prober.rawFile(details) : nil
-        let file = try await tool.download(
-            details.info.url, known: known, formats: details.raw == nil ? nil : FormatPicker.ids(choice.id).joined(separator: "+"),
-            playlistIndex: known == nil ? item.playlistIndex : nil, into: work.appendingPathComponent("yt-dlp"),
-            name: Self.removingMediaExtension(item.name ?? Filename.sanitize(details.info.title)), connections: settings.connections, speedLimit: settings.speedLimit,
-            audio: want.kind == .video ? nil : want.kind, container: choice.container, extra: options) { new in progress.with { $0 = new } }
-        return .finished(try deliver(file, as: file.lastPathComponent), note: nil)
+        let tool = details.tool ?? .ytdlp, errand = Errand(tool, from: prober.toolbox, for: lookup, session: details.session, probing)
+        if details.tool == nil { choice.id = "" } // the versions of a stream mean nothing to yt-dlp
+        let name = item.name.map(Self.removingMediaExtension) ?? Filename.sanitize(details.info.title)
+        let isFresh = details.created > Date().addingTimeInterval(-3600)
+        let order = Errand.Order(choice: choice, folder: work.appendingPathComponent(tool.rawValue, isDirectory: true), name: name, connections: settings.connections,
+                                 speedLimit: settings.speedLimit, notes: details.hasNotes && isFresh ? prober.notes(details.info.token) : nil)
+        let (file, note) = try await errand.download(order) { new in progress.with { $0 = new } }
+        if order.isWhole { return .finished(try deliver(file, as: item.name ?? name, category: .pictures), note: note) }
+        // gallery-dl names files the way their site does.
+        let ownName = tool == .gallery ? item.name.map { _ in name + "." + file.pathExtension } : nil
+        return .finished(try deliver(file, as: ownName ?? file.lastPathComponent), note: note)
     }
 
     private static func removingMediaExtension(_ name: String) -> String {
-        [.video, .music].contains(Category(filename: name)) ? (name as NSString).deletingPathExtension : name
+        [.video, .music, .pictures].contains(Category(filename: name)) ? (name as NSString).deletingPathExtension : name
     }
 
     // MARK: Delivery
 
     private static let delivery = NSLock()
 
-    private func deliver(_ file: URL, as name: String) throws -> URL {
+    /// - Parameter file: or a folder full of them.
+    private func deliver(_ file: URL, as name: String, category: Category? = nil) throws -> URL {
         var folder = item.folder
-        if settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent(Category(filename: name).folderName, isDirectory: true) }
+        if settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent((category ?? Category(filename: name)).folderName, isDirectory: true) }
         // Two downloads may finish at the same moment under the same name.
         Self.delivery.lock()
         defer { Self.delivery.unlock() }
@@ -242,8 +256,9 @@ final class Transfer: @unchecked Sendable {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let target = Filename.unique(Filename.sanitize(name), in: folder)
             try FileManager.default.moveItem(at: file, to: target)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
-            markAsDownloaded(target)
+            let isFolder = target.hasDirectoryPath || Errand.isFolder(target)
+            try? FileManager.default.setAttributes([.posixPermissions: isFolder ? 0o755 : 0o644], ofItemAtPath: target.path)
+            for file in isFolder ? Errand.files(in: target).map(\.url) : [target] { markAsDownloaded(file) }
             return target
         } catch { throw Self.cannotSave(to: folder, error) }
     }
@@ -306,6 +321,7 @@ final class Transfer: @unchecked Sendable {
             case .external(let progress):
                 let p = progress.current
                 a.connections += 1
+                a.files = p.files
                 if p.isProcessing { a.finishing = a.finishing ?? 0 }
                 return Piece(received: p.received, total: p.total, fraction: p.total.map { Double(p.received) / Double(max(1, $0)) })
             }
@@ -335,6 +351,7 @@ extension Category {
         switch self {
         case .video: return "Videos"
         case .music: return "Music"
+        case .pictures: return "Pictures"
         case .documents: return "Documents"
         case .programs: return "Programs"
         case .archives: return "Archives"

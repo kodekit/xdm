@@ -6,31 +6,38 @@ struct FFmpeg {
         /// Copies picture and sound into `container`.
         case video(container: String)
         /// Copies the sound.
-        case m4a
+        case sound(container: String)
         case mp3
     }
 
     let program: URL
 
-    /// Writes `target`, or the same name with `.mkv` if the codecs do not fit the container that was asked for.
+    /// Writes `target`, or a Matroska file of the same name if the codecs do not fit the container that was asked for.
     /// - Parameters:
     ///   - tracks: the picture, or everything, first; separate sound second.
+    ///   - codecs: what is inside, as far as that is known.
     ///   - onProgress: seconds written so far.
     /// - Returns: the file written and how many seconds it plays.
-    func run(_ tracks: [StreamDownload.Track], to target: URL, as output: Output, metadata: [String: String] = [:], isHEVC: Bool = false,
+    func run(_ tracks: [StreamDownload.Track], to target: URL, as output: Output, codecs: [Codec.Family] = [], metadata: [String: String] = [:],
              onProgress: (@Sendable (Double) -> Void)? = nil) async throws -> (file: URL, seconds: Double) {
         do {
-            return (target, try await write(tracks, to: target, output, metadata, isHEVC, onProgress))
+            return (target, try await write(tracks, to: target, output, codecs, metadata, onProgress))
         } catch let error as XDMError {
-            guard case .video(let container) = output, container != "mkv", error.kind == .invalid else { throw error }
-            let fallback = target.deletingPathExtension().appendingPathExtension("mkv")
-            guard let seconds = try? await write(tracks, to: fallback, .video(container: "mkv"), metadata, isHEVC, onProgress) else { throw error }
+            let other: Output
+            switch output {
+            case .video(let container) where container != "mkv": other = .video(container: "mkv")
+            case .sound(let container) where container != "mka": other = .sound(container: "mka")
+            default: throw error
+            }
+            guard error.kind == .invalid else { throw error }
+            let fallback = target.deletingPathExtension().appendingPathExtension(other == .video(container: "mkv") ? "mkv" : "mka")
+            guard let seconds = try? await write(tracks, to: fallback, other, codecs, metadata, onProgress) else { throw error }
             return (fallback, seconds)
         }
     }
 
-    private func write(_ tracks: [StreamDownload.Track], to target: URL, _ output: Output, _ metadata: [String: String],
-                       _ isHEVC: Bool, _ onProgress: (@Sendable (Double) -> Void)?) async throws -> Double {
+    private func write(_ tracks: [StreamDownload.Track], to target: URL, _ output: Output, _ codecs: [Codec.Family],
+                       _ metadata: [String: String], _ onProgress: (@Sendable (Double) -> Void)?) async throws -> Double {
         var arguments = ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]
         var separateSound = false
         if tracks.count == 2, tracks.allSatisfy(\.isPlaylist) {
@@ -45,10 +52,12 @@ struct FFmpeg {
         switch output {
         case .video(let container):
             arguments += ["-map", "0:v:0?", "-map", separateSound ? sound : sound + "?", "-c", "copy"]
-            if isHEVC, ["mp4", "mov"].contains(container) { arguments += ["-tag:v", "hvc1"] } // QuickTime insists on this name
+            if codecs.contains(.hevc), ["mp4", "mov"].contains(container) { arguments += ["-tag:v", "hvc1"] } // QuickTime insists on this name
             if ["mp4", "mov"].contains(container) { arguments += ["-movflags", "+faststart"] }
-        case .m4a:
-            arguments += ["-map", sound, "-c", "copy", "-movflags", "+faststart", "-f", "ipod"]
+        case .sound(let container):
+            arguments += ["-map", sound, "-c", "copy"]
+            if container == "m4a" { arguments += ["-movflags", "+faststart", "-f", codecs.contains(.ac3) || codecs.contains(.eac3) ? "mp4" : "ipod"] }
+            if container == "mka" { arguments += ["-f", "matroska"] }
         case .mp3:
             arguments += ["-map", sound, "-c:a", "libmp3lame", "-q:a", "2", "-id3v2_version", "3"]
         }

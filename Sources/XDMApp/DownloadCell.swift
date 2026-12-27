@@ -111,6 +111,7 @@ final class KindIcon: NSView {
         switch kind {
         case .video: color = .systemIndigo
         case .music: color = .systemPink
+        case .pictures: color = .systemGreen
         case .documents: color = .systemBlue
         case .programs: color = .systemTeal
         case .archives: color = .systemBrown
