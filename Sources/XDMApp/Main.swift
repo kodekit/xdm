@@ -109,6 +109,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // A browser that starts while XDM is still starting asks for it once more. That is no reason for a window.
         if startsHidden, Date().timeIntervalSince(launched) < 3, !NSApp.isActive { return false }
+        // macOS also asks for XDM after a click on a notification. If the Finder shows the file, a window would only cover it.
+        if Date().timeIntervalSince(notifier.clicked) < 2 { return false }
         showWindow()
         return false
     }

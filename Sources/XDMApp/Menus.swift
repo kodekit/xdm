@@ -58,6 +58,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 /// Tells the user when a download has ended, unless the window is in front anyway.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
+    /// When the Finder was last asked to show a file because someone clicked a notification.
+    private(set) var clicked = Date.distantPast
     private lazy var center: UNUserNotificationCenter? = {
         guard Bundle.main.bundleIdentifier != nil else { return nil } // only apps have one
         let center = UNUserNotificationCenter.current()
@@ -77,8 +79,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let file = response.notification.request.content.userInfo["file"] as? String
-        DispatchQueue.main.async { if let file { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) } }
+        DispatchQueue.main.async { if let file { self.show(URL(fileURLWithPath: file)) } }
         done()
+    }
+
+    private func show(_ file: URL) {
+        clicked = Date()
+        NSWorkspace.shared.activateFileViewerSelecting([file])
     }
 }
 

@@ -11,6 +11,7 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 | QuickTime Player and Finder previews on Intel Macs cannot show AV1 or VP9. | H.264 with AAC in MP4 is offered first. The other encodings are one click away. |
 | GitHub offers `macos-26-intel`, a Tahoe virtual machine on Intel hardware. | The app is built and tested there, on the kind of processor it is meant for. |
 | macOS may ask the user when an app reads the clipboard without a paste. | XDM never watches the clipboard. ⌘V in the list opens the Add window with the link. |
+| *Measured*: 0.1 to 0.2 seconds after a click on a notification, macOS also tells the app to open. | XDM ignores that if the Finder shows the file. Its window would cover the Finder's. |
 | On GitHub's virtual Macs the icon service of macOS crashes, and Chrome waits for it at every download. | `scripts/vm-icons.sh` repairs it there. Real Macs do not need this. |
 | Apps without a paid Apple certificate have to be allowed once under Privacy & Security. | The README explains it. `SIGN_IDENTITY` signs with a certificate if you have one. |
 
@@ -68,10 +69,10 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   Waking it up takes time. *Measured* on a slow Mac: it had not begun 0.7 seconds after the click on the button. A quality
   chosen in the meantime waits for it.
 - Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
-  *Load unpacked*, or dropping the folder onto the same page. *Measured* with a real mouse in Chrome 159 on Linux: with
-  Developer mode on, the folder is installed; with it off, Chrome opens a list of its files. The page,
+  *Load unpacked*, or dropping the folder onto the same page. *Measured* in Chrome 159: both work on macOS 26, up to
+  "Connected ✓" in XDM. With Developer mode off, Chrome opens a list of the dropped folder's files instead. The page,
   `chrome://extensions`, can be opened from outside on macOS. The tests use `Extensions.loadUnpacked` of the debugging
-  interface.
+  interface, and also pass in Microsoft Edge 159.
 - Chrome shows PNG icons only; an SVG named in the manifest is ignored. Everything else is drawn from `Extension/icon.svg`.
 - Pages must not notice the button or break because of it. It lives in a closed shadow tree and is styled without
   inline style rules, so strict security policies do not matter.
