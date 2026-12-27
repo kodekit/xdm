@@ -159,6 +159,33 @@ final class ManagerTests: XCTestCase {
         XCTAssertTrue(failed.error!.contains("web page"), failed.error!)
     }
 
+    /// To the app, a folder that macOS keeps from it looks like a locked one.
+    func testFolderThatMacOSRefuses() async throws {
+        func lock(_ on: Bool) async throws -> Bool {
+            #if os(macOS)
+            let (tool, option) = ("/usr/bin/chflags", on ? "uchg" : "nouchg")
+            #else
+            let (tool, option) = ("/usr/bin/chattr", on ? "+i" : "-i")
+            #endif
+            return try await Subprocess.run(URL(fileURLWithPath: tool), [option, downloads.path]).status == 0
+        }
+        let data = sampleData(300_000)
+        server.file("/get.zip", data)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        guard try await lock(true) else { throw XCTSkip("folders cannot be locked here") }
+        await manager.add(item("/get.zip"))
+        let refused = try await result(), requests = server.count("/get.zip"), unlocked = try await lock(false)
+        XCTAssertTrue(unlocked)
+        XCTAssertEqual(refused.state, .failed)
+        XCTAssertTrue(refused.error!.contains("System Settings → Privacy & Security"), refused.error!)
+        await manager.resume([refused.id])
+        try await wait { $0[0].state != .failed }
+        let done = try await result()
+        XCTAssertEqual(done.state, .completed, done.error ?? "")
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(done.file)), data)
+        XCTAssertEqual(server.count("/get.zip"), requests, "it was already here")
+    }
+
     func testDamagedListIsKept() throws {
         try Paths.writePrivate(Data("[{broken".utf8), to: Paths.store)
         XCTAssertEqual(newManager().snapshot.items, [])

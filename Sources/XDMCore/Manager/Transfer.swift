@@ -44,7 +44,7 @@ final class Transfer: @unchecked Sendable {
 
     func run() async throws -> Outcome {
         let work = Self.workFolder(for: item)
-        do { try Paths.ensurePrivateDirectory(work) } catch { throw XDMError(.disk, "Cannot write to \(work.deletingLastPathComponent().path).") }
+        do { try Paths.ensurePrivateDirectory(work) } catch { throw Self.cannotSave(to: work.deletingLastPathComponent(), error) }
         let outcome: Outcome
         switch item.source {
         case .file: outcome = try await file(in: work)
@@ -245,7 +245,17 @@ final class Transfer: @unchecked Sendable {
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
             markAsDownloaded(target)
             return target
-        } catch { throw XDMError(.disk, "Could not save to \(folder.path): \(error.localizedDescription)") }
+        } catch { throw Self.cannotSave(to: folder, error) }
+    }
+
+    /// macOS may ask whether XDM may use a folder such as Downloads. After a No, only the user can change that.
+    private static func cannotSave(to folder: URL, _ error: Error) -> XDMError {
+        var cause = error as NSError
+        while let deeper = cause.userInfo[NSUnderlyingErrorKey] as? Error { cause = deeper as NSError }
+        let isRefused = cause.domain == NSPOSIXErrorDomain && cause.code == Int(EPERM)
+        return XDMError(.disk, "Could not save to \(folder.path): " + (isRefused
+            ? "macOS does not let XDM use this folder. Change that in System Settings → Privacy & Security → Files & Folders, then try again."
+            : error.localizedDescription))
     }
 
     /// Tells macOS where the file came from, so that Gatekeeper checks downloaded programs as usual.
