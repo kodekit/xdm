@@ -9,5 +9,7 @@ one instagram-reel "https://www.instagram.com/reel/CDUMkliABpa/" 720p
 one facebook-reel "https://www.facebook.com/reel/1195289147628387" 480p
 one facebook-video "https://www.facebook.com/cnn/videos/10155529876156509/" 720p
 one peertube "https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye" 480p
+one youtube "https://www.youtube.com/watch?v=aqz-KE-bpKQ" 1080p
+one youtube-old "https://www.youtube.com/watch?v=jNQXAC9IVRw" 240p
 one hls-demo "https://hlsjs.video-dev.org/demo/?src=https%3A%2F%2Ftest-streams.mux.dev%2Fx36xhzz%2Fx36xhzz.m3u8" 184p
 clean; find $D -type f -size +1k -exec ls -l {} + | awk '{$1=$2=$3=$4="";print}'

@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 concurrency: { group: lab, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [click] } }
+    strategy: { fail-fast: false, matrix: { what: [edge-usual, brave-usual, denied, sites] } }
     runs-on: macos-26-intel
     timeout-minutes: 20
     env: { GH_TOKEN: "${{ github.token }}" }
@@ -25,6 +25,15 @@ jobs:
         if: matrix.what == 'click'
         timeout-minutes: 14
         run: scripts/lab/click.sh
+      - name: Another browser as people have it
+        if: contains(matrix.what, 'usual')
+        timeout-minutes: 9
+        run: |
+          if [ ${{ matrix.what }} = edge-usual ]; then scripts/lab/browser.sh "Microsoft Edge" "Microsoft Edge"; else scripts/lab/browser.sh "Brave Browser" Brave; fi
+      - name: A folder that macOS keeps from XDM
+        if: matrix.what == 'denied'
+        timeout-minutes: 12
+        run: scripts/lab/denied.sh
       - name: Real pages
         if: always() && matrix.what == 'sites'
         timeout-minutes: 9
