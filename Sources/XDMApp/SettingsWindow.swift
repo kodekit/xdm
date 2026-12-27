@@ -216,7 +216,7 @@ final class BrowserPane: Pane {
         for browser in BrowserSetup.installed() { open.menu?.addItem(NSMenuItem(browser.name) { BrowserSetup.openExtensionsPage(of: browser.app) }) }
         open.isEnabled = open.numberOfItems > 1
         row("", text("XDM puts a download button on videos in Chrome, Edge, Brave and the other browsers of that family. Setting it up takes a minute:"))
-        row("1.", text("Open the page chrome://extensions and turn on Developer mode at the top right."))
+        row("1.", text("Open the page chrome://extensions and turn on Developer mode at the top right. In Edge the switch is in the bar on the left, which a small window hides behind ☰."))
         row("", open)
         row("2.", text("Drag the folder “\(BrowserSetup.folder.lastPathComponent)” onto that page. Or click Load unpacked there, press ⇧⌘G, paste the folder's path and press Return twice."))
         row("", NSStackView(views: [NSButton(title: "Show Folder in Finder", target: nil, action: nil).whenUsed { BrowserSetup.showFolder() },
