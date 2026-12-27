@@ -11,7 +11,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: ffmpeg
         with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
       - name: Compile the app and the tests
         timeout-minutes: 10
@@ -23,6 +24,9 @@ jobs:
         id: app
         timeout-minutes: 10
         run: scripts/build-app.sh
+      - uses: actions/cache/save@v6 # now, because later it would only be kept if every test passes
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        with: { path: vendor/ffmpeg, key: "${{ steps.ffmpeg.outputs.cache-primary-key }}" }
       - name: Unit tests
         timeout-minutes: 4
         run: swift test --skip-build --scratch-path /tmp/tests --parallel --num-workers 4

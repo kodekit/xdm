@@ -27,6 +27,8 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   and memory grows by 5 MB. `URLSession` takes that waiting for silence of the server, so XDM keeps its own clock.
 - *Measured*: macOS hands over up to 4 MB at once per connection. What is already on its way cannot be held back. Under a
   limit XDM therefore asks for small ranges, opens fewer connections, and counts what arrives bit by bit.
+- *Measured*: if a server hangs up in the middle, macOS drops what has arrived but was not handed over yet, which can be
+  everything, 250 KB in the test. XDM asks for that part again and counts only what it has written.
 - Many servers limit the number of connections, end them early or have no ranges at all. The engine starts with one
   request, adds connections once ranges have proven to work, splits the stretch that would finish last, and gives
   connections up when a server refuses them.
@@ -63,9 +65,11 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 - Extensions reach a program on the computer only through *native messaging*. Chrome starts the program and accepts at
   most 1 MB per message from it. `xdm-host` passes messages on to the running app, or starts it.
 - The background script of an extension is stopped after 30 seconds without work, so nothing important is only in memory.
+  Waking it up takes time. *Measured* on a slow Mac: it had not begun 0.7 seconds after the click on the button. A quality
+  chosen in the meantime waits for it.
 - Since version 137 Chrome no longer loads extensions from the command line. Without the Chrome Web Store, the way in is
   *Load unpacked*, or dropping the folder onto the same page. *Measured* with a real mouse in Chrome 159 on Linux: with
-  Developer mode on, the folder is installed; with it off, Chrome merely shows what is in it. The page,
+  Developer mode on, the folder is installed; with it off, Chrome opens a list of its files. The page,
   `chrome://extensions`, can be opened from outside on macOS. The tests use `Extensions.loadUnpacked` of the debugging
   interface.
 - Chrome shows PNG icons only; an SVG named in the manifest is ignored. Everything else is drawn from `Extension/icon.svg`.

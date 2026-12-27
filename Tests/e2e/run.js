@@ -274,7 +274,7 @@ const tests = {
     await click(p, await find(p, 'row', 'MP3'));
     await sleep(300);
     assert.deepEqual(await rows(p), ['Best quality', 'Audio MP3 …'], 'the choice waits');
-    await background.evaluate(() => wakeUp());
+    await until('the first step', () => background.evaluate(() => globalThis.wakeUp && (wakeUp(), true)));
     await find(p, 'row', 'Added to XDM');
     fs.writeFileSync(path.join(work, 'chosen'), ''); // the list comes only now, however slow this computer is
     await arrived('Video of the page.mp3');

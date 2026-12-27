@@ -36,7 +36,7 @@ In XDM choose *Help → Set Up Browser…* and follow the three steps:
 
 1. Open `chrome://extensions` and turn on **Developer mode**, top right.
 2. Drag the folder *Chrome Extension* onto that page. Or click *Copy Path* in XDM and **Load unpacked** on the page, press
-   ⇧⌘G, paste, and press Return twice.
+   ⇧⌘G, paste, and press Return twice. If Chrome shows a list of files instead, Developer mode is still off.
 3. Reload pages that were already open.
 
 After an update of XDM, click the round arrow on XDM's card in `chrome://extensions` once.
