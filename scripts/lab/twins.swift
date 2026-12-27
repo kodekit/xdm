@@ -29,4 +29,4 @@ func note(_ text: String) { let h = fopen("/tmp/t/twins.log", "a")!; fputs("\(na
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { isWindow }
     func applicationWillTerminate(_ n: Notification) { note("ends") }
 }
-let d = D(); NSApplication.shared.delegate = d; NSApp.run()
+MainActor.assumeIsolated { let d = D(); NSApplication.shared.delegate = d; withExtendedLifetime(d) { NSApp.run() } }

@@ -46,4 +46,6 @@ final class Drawn: NSView {
         if what.contains("closes") { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { w.close(); self.window = nil } }
     }
 }
-let d = D(); NSApplication.shared.delegate = d; NSApp.setActivationPolicy(what.contains { $0.hasPrefix("window") } ? .regular : .accessory); NSApp.run()
+MainActor.assumeIsolated {
+    let d = D(); NSApplication.shared.delegate = d; NSApp.setActivationPolicy(what.contains { $0.hasPrefix("window") } ? .regular : .accessory); withExtendedLifetime(d) { NSApp.run() }
+}
