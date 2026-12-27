@@ -4,7 +4,7 @@ permissions: { contents: read, actions: read }
 concurrency: { group: lab, cancel-in-progress: true }
 jobs:
   lab:
-    strategy: { fail-fast: false, matrix: { what: [quit, click, props, load] } }
+    strategy: { fail-fast: false, matrix: { what: [quit, click, props, pics] } }
     runs-on: macos-26-intel
     timeout-minutes: 25
     env: { GH_TOKEN: "${{ github.token }}" }

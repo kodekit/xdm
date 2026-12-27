@@ -12,6 +12,6 @@ open $A; sleep 4; check "a normal start shows the window" $(there) yes; say "nor
 kill -9 $(window); sleep 1; open $A; sleep 3; check "back after a crash" $(there) yes; key 'keystroke "q" using command down'; sleep 2; check "quitting after a crash" "$(agent)" ""
 /tmp/t/serve 8099 /tmp/t/big.bin & serve=$!; open $A; sleep 3; $X add "http://127.0.0.1:8099/big.bin" > /dev/null; sleep 2; key 'keystroke "q" using command down'; sleep 1.5; shot 2-question; check "it asks first" $(there) yes
 key 'key code 53'; sleep 1; check "Escape: nothing ends" $(there) yes; key 'keystroke "q" using command down'; sleep 1; key 'key code 36'; sleep 2.5; check "Quit: everything ends" "$(agent)$(window)" ""
-hidden; sleep 3; $X tools > /dev/null; shot 3-paused; press $(agent) 'click menu item "Quit XDM" of menu 1 of menu bar item 1 of menu bar 2' ; sleep 2; check "quitting from the menu bar" "$(agent)" ""
+hidden; sleep 3; $X tools > /dev/null; shot 3-paused; hand press $(agent) "Quit XDM"; sleep 2; check "quitting from the menu bar" "$(agent)" ""
 [ -n "$(agent)" ] && { T 20 sample $(agent) 1 -mayDie -file out/agent.txt > /dev/null 2>&1; shot 4-still-there; }
 kill $serve; clean; true

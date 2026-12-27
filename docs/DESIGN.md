@@ -12,54 +12,75 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 
 ```
  Chrome                                        XDM.app
-┌───────────────────────────────┐             ┌──────────────────────────────────────────────┐
-│ content.js   button on videos │             │ XDMApp      windows, menu bar, notifications │
-│ hook.js      hidden playlists │   native    │ XDMCore                                      │
-│ streams.js   media per tab    │  messaging  │   Bridge    private socket, requests         │
-│ background.js menus, choices  ├── xdm-host ─┤   Manager   queue, list, one Transfer each   │
-│ takeover.js  normal downloads │             │   Media     yt-dlp, qualities, FFmpeg        │
-└───────────────────────────────┘             │   HTTP, HLS parallel engines                 │
-                                              │ Helpers     xdm (command line), xdm-js,      │
-                                              │             ffmpeg, ffprobe                  │
-                                              └──────────────────────────────────────────────┘
+┌───────────────────────────────┐             ┌───────────────────────────────────────────────┐
+│ content.js   button on videos │             │ XDM          menu bar, notifications, always  │
+│ menu.js      a page per tool  │             │              there: 6 to 7 MB                 │
+│ hook.js      hidden playlists │   native    │  XDMCore     Bridge   private sockets         │
+│ streams.js   media per tab    │  messaging  │              Manager  queue, list, transfers  │
+│ background.js choices, and    ├── xdm-host ─┤              Media    tools, qualities, FFmpeg│
+│              looking ahead    │             │              HTTP, HLS parallel engines       │
+│ takeover.js  normal downloads │             │ XDM --window windows, only while one is open  │
+└───────────────────────────────┘             │ Helpers      xdm (command line), xdm-js,      │
+                                              │              ffmpeg, ffprobe                  │
+                                              └───────────────────────────────────────────────┘
 ```
 
+- **One app, two programs.** The one that downloads and answers the browser has no windows. The windows are a second start of
+  the same file, which ends with the last of them. An empty window alone takes more memory than everything else, and only the
+  end of a program gives all of it back. They talk over a pair of sockets (`Window.swift`): the window sends orders and
+  questions, the other side sends what is new. If the window crashes, no download notices.
 - **XDMCore** has no user interface and no dependencies. It also builds on Linux, where most tests run.
+- **CurlTransport** moves the data with the libcurl that is part of macOS. **SessionTransport** does the same with
+  `URLSession`, for networks with a proxy and for servers that turn curl away.
 - **HTTPDownload** writes every byte straight to its place in one part file. A small file beside it records what is done.
 - **StreamDownload** keeps one file per piece of a stream, so order does not matter and resuming is free.
-- **Prober** answers "what is behind this link?" once for the menu and once for the download, from the same lookup.
-- **FormatPicker** reduces yt-dlp's list of up to a hundred formats to a few rows a person can choose from.
-- **DownloadManager** is the single owner of the list. The app and the command line only see snapshots of it.
+- **Toolbox** installs yt-dlp, Lux, you-get, gallery-dl, the Python for three of them, the complete FFmpeg and PhantomJS, each
+  when it is needed for the first time, and keeps them current.
+- **YTDLP, Lux, YouGet, GalleryDL** each translate one tool into the same description of what there is. An **Errand** is what they
+  get: the link, the sign-in, the options.
+- **Prober** answers "what is behind this link?" once for the menu and once for the download, from the same lookup, which it
+  remembers for ten minutes. That is what makes looking ahead worthwhile.
+- **FormatPicker** puts a few rows a person can choose from on top of the up to a hundred formats a site has.
+- **DownloadManager** is the single owner of the list. The windows and the command line only see snapshots of it.
 - **xdm-host** uses nothing but the C library. Chrome keeps one running while the extension talks to the app.
 
 ## How a video gets from the page to the disk
 
-1. The pointer rests on a video. `content.js` shows the button.
-2. A click asks `background.js` for choices. On a site yt-dlp knows, that is the address of the post the video belongs
-   to. Elsewhere it is the video's own address or the streams the tab has loaded.
-3. The app looks the link up. Menu rows are labels only; the page never learns addresses or cookies.
-4. The choice goes back with the lookup's token. The download starts without a second lookup.
-5. Picture and sound arrive in parallel, FFmpeg joins them without re-encoding, and the file moves to its folder.
-6. If an address expires halfway, the lookup is repeated and the download continues where it was.
+1. A video starts to play, or the pointer rests on it. `content.js` shows the button.
+2. Half a second later `background.js` asks the app what there is: for the address of the post the video belongs to on a site
+   yt-dlp knows, elsewhere for the video's own address or the streams the tab has loaded. One such question at a time, the
+   latest first, and none that starts a tool on a site nobody knows. When the answer is there, the button names the best quality.
+3. A click asks the same again, and the app answers from memory. The other tools are asked when someone opens their page.
+4. Menu rows are labels only; the page never learns addresses or cookies.
+5. The choice goes back with the lookup's token. The download starts without a second lookup.
+6. Picture and sound arrive in parallel, FFmpeg joins them without re-encoding, and the file moves to its folder.
+7. If an address expires halfway, the lookup is repeated and the download continues where it was. A plain link that has expired
+   cannot be looked up again. The user gives a new one, in Properties or by clicking *Download* on the page once more. If size
+   and marks of the file are the same, the download goes on where it was.
 
 If yt-dlp fails on a site it should know, the streams the tab has loaded are offered instead.
 
 ## Safety
 
 - The socket lies in a folder only the user can open. Chrome lets only XDM's own extension start `xdm-host`.
-- A request from the browser cannot name a folder, a program or yt-dlp options. yt-dlp can run commands if told to, so
-  options come only from the app's own windows or the command line.
-- Cookies are sent to yt-dlp only after a site has asked for a sign-in, in a file that is deleted right after. They stay
-  with a download until it is finished and are never written to logs.
+- A request from the browser cannot name a folder, a program or options, only one of the four tools. The tools can run commands
+  if told to, so options come only from the app's own windows or the command line.
+- Cookies are handed to a tool only after a site has asked for a sign-in, in a file that is deleted right after. They stay
+  with a download until it is finished and are never written to logs. Lux takes them only on its command line, which other
+  programs of the same user can see, so it gets no more than those the page itself would get.
+- Sign-ins the user keeps are in a file only the user can read. The browser can add and remove them, but not read them.
 - File names from servers cannot leave the download folder or hide the file.
-- yt-dlp comes from its official releases over HTTPS and must match the published checksum. It has to run once before it
-  replaces the previous version.
+- The tools come from their makers' own releases over HTTPS and must match the published checksums. Each has to run once before
+  it replaces the previous version. Python runs them without looking at any other Python on the Mac.
+- PhantomJS has not been maintained since 2018 and runs code from websites. It is only fetched for the few sites that need it,
+  and runs in a sandbox that lets it see and change nothing but its own temporary folder.
 
 ## Light
 
 - AppKit instead of a web view or SwiftUI; no background work without downloads; lists and menus are updated only while
   they can be seen; progress is reported twice a second.
-- Nothing is held in memory that can go to disk.
+- Nothing is held in memory that can go to disk, and what was needed for a moment is given back to macOS right after.
+- *Measured* on Tahoe, as the Activity Monitor counts it: MEMORY
 
 ## Tests
 

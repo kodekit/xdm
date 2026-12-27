@@ -32,7 +32,7 @@ async function launch({ profile, bin, env, args = [] }) {
   output.on('data', data => { answers += data; });
   const address = await until('the browser', () => /DevTools listening on (ws:\S+)/.exec(log)?.[1], 40_000);
   input.write(JSON.stringify({ id: 1, method: 'Extensions.loadUnpacked', params: { path: extension } }) + '\0'); // Google Chrome ignores --load-extension
-  assert.match(await until('the answer', () => answers.includes('\0') && answers), new RegExp(ID));
+  assert.match(await until('the browser to load the extension', () => answers.includes('\0') && answers, 40_000), new RegExp(ID));
   const connection = await chromium.connectOverCDP(address);
   const context = connection.contexts()[0];
   await (await connection.newBrowserCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'default' }); // undo what Playwright sets

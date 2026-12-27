@@ -16,18 +16,38 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
 | On GitHub's virtual Macs the icon service of macOS crashes, and Chrome waits for it at every download. | `scripts/vm-icons.sh` repairs it there. Real Macs do not need this. |
 | Apps without a paid Apple certificate have to be allowed once under Privacy & Security. | The README explains it. `SIGN_IDENTITY` signs with a certificate if you have one. |
 
+## Memory
+
+Version 1 took about 40 MB with its window open, which was one program for everything. *Measured* on Tahoe, as the Activity
+Monitor counts it (physical footprint), with small programs written for the purpose:
+
+| A program with | MB |
+| --- | --- |
+| a menu bar item | 2.7 |
+| a menu bar item with an icon it draws itself | 4.5 |
+| one empty window | 8.2 |
+| a window with a table | 9.6 |
+| a window with a table and a sidebar | 12.5 to 14.8 |
+
+- So no program with windows can stay below 9 MB, whatever it does. And after its window is closed, macOS keeps nearly all of
+  that memory until the program ends. Two programs solve both.
+- Downloading in version 1, without a window: usually 11.5 MB, at most 17.3, nearly all of it in `URLSession`. The same engine
+  on top of the libcurl in macOS: 4.0 to 4.6 MB for the whole program, with the same speed.
+- Small things add up: icons from SF Symbols, `FileHandle` and JSON of any size leave buffers behind. XDM draws its menu bar
+  icon itself, reads files with plain system calls, and hands freed memory back to macOS when a job is done.
+
 ## Speed
 
 - *Measured* on YouTube's servers with ranges of 10 MB: 10.5 MB/s over one connection, 20.7 over four, 37.1 over eight.
   Requests for more than 10 MB at once are slowed down on purpose, so XDM never asks for more there.
-- Requests that share a `URLSession` are put onto one HTTP/2 connection, which would quietly turn "8 connections"
-  into one. Every connection of XDM therefore has a session of its own.
+- Requests that share a `URLSession` or a libcurl handle can end up on one HTTP/2 connection, which would quietly turn
+  "8 connections" into one. XDM uses HTTP/1.1 with libcurl, and a session of its own for every connection with `URLSession`.
 - *Measured* with a server that counts, 40 MB at 5 MB/s per connection: 8.4 s with one connection, 2.8 with four,
   1.4 with eight, 1.1 with sixteen. The server saw as many connections as asked for, and one more for the lookup.
 - A speed limit cannot rely on `URLSessionTask.suspend()`. *Measured* at a limit of 4 MB/s: a suspended transfer went on
   receiving, all 400 MB in under a second. If the receiving code waits instead, the limit holds to within a few percent
   and memory grows by 5 MB. `URLSession` takes that waiting for silence of the server, so XDM keeps its own clock.
-- *Measured*: macOS hands over up to 4 MB at once per connection. What is already on its way cannot be held back. Under a
+- *Measured*: `URLSession` hands over up to 4 MB at once per connection. What is already on its way cannot be held back. Under a
   limit XDM therefore asks for small ranges, opens fewer connections, and counts what arrives bit by bit.
 - *Measured*: if a server hangs up in the middle, macOS drops what has arrived but was not handed over yet, which can be
   everything, 250 KB in the test. XDM asks for that part again and counts only what it has written.
@@ -43,8 +63,15 @@ tried in December 2026, on macOS 26.7 (Tahoe) in a virtual machine on an Intel C
   Deno (about 100 MB). It also accepts QuickJS, which is driven by a very small command line. `xdm-js` offers that
   command line on top of JavaScriptCore, which is part of macOS: 60 KB instead of 100 MB. *Measured* against Node on a
   real YouTube puzzle: same answers.
-- **The yt-dlp program**: the single-file build unpacks itself at every start. The folder build starts in about a
-  second, so that one is used, reduced to the code for one kind of processor.
+- **The yt-dlp program**: the single-file build unpacks itself at every start, and every Python tool would bring a Python of its
+  own. XDM installs one Python and the packages the makers publish on pypi.org. *Measured* on Tahoe: yt-dlp then starts in 0.7
+  seconds, gallery-dl in 0.2, you-get in 0.3, and Lux, which needs no Python, in 0.1.
+- **Every tool finds something else.** yt-dlp knows the most sites and all their formats. Lux and you-get are strong on Asian
+  sites, gallery-dl on pictures and whole profiles. None of them can take the place of the others, so each has a page in the menu.
+- **iq.com** and a few others need PhantomJS, a browser without windows that ended in 2018. *Measured*: its Intel build still runs
+  on Tahoe. It is confined, because it runs the code of websites and nobody mends its holes any more.
+- **gallery-dl** waits for a minute and more when a site gets too many requests. That is right for a download, but not while
+  someone looks at a menu, so XDM shortens it there and says what the matter is.
 - **Instagram** has sound and picture together up to 720p and separate beyond. **Facebook** has two complete versions
   (SD, HD) and separate tracks. Both let public videos be read without signing in. If one asks for a sign-in, XDM tries
   again with the browser's cookies.
@@ -88,8 +115,16 @@ Facebook has many sizes only as VP9 with AAC. *Measured*: without its decoder fo
 does not describe the picture (an empty `vpcC` box), calls that a success, and Chrome refuses the file. Nothing is
 decoded for the joining, but the decoder has to be there.
 
+The small one stays, because it is enough for almost everything. For conversions XDM fetches a complete one, 95 MB. *Measured* on
+Tahoe with that one, all 32 conversions work. What macOS itself can play of them, in QuickTime Player for example: MP4 and MOV
+with H.264, HEVC, ProRes, MPEG-2; AAC, AC-3, AIFF, ALAC, E-AC-3, FLAC, MP2, MP3, Opus, Vorbis, WAV. Not on an Intel Mac: AV1, VVC, VP8,
+VP9, DNxHR, FFV1, Theora, WMV, MPEG-4 in AVI, everything in MKV and WebM, DTS, TrueHD, TTA, WavPack, WMA. VLC and IINA play them.
+
 ## Sources
 
+[Lux](https://github.com/iawia002/lux) · [you-get](https://github.com/soimort/you-get) · [gallery-dl](https://github.com/mikf/gallery-dl) ·
+[PhantomJS](https://phantomjs.org/download.html) · [Python builds](https://github.com/astral-sh/python-build-standalone) ·
+[complete FFmpeg for Macs](https://ffmpeg.martin-riedl.de) ·
 [macOS 26 on GitHub's machines](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/) ·
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [its JavaScript engines](https://github.com/yt-dlp/yt-dlp/wiki/EJS) ·
 [HLS, RFC 8216](https://datatracker.ietf.org/doc/html/rfc8216) ·

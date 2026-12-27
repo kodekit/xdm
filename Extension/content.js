@@ -172,6 +172,7 @@
 
   function openMenu() {
     const query = describe(video);
+    ui.label.textContent = 'Download'; // the list says it better, and other tools may find more
     ui.pill.setAttribute('aria-expanded', 'true');
     if (query.isProtected) {
       menu = { element: make('div', 'menu', make('div', 'note', 'This video is protected (DRM) and cannot be downloaded.')), close() {} };

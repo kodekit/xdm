@@ -217,7 +217,7 @@ final class ToolsPane: Pane, NSTextFieldDelegate {
         for (package, line) in lines {
             let version = Toolbox.shared.version(of: package), isBusy = model.busy.contains(package) || model.installing[package] != nil
             isThere[package] = version != nil
-            var text = version.map { [$0, Toolbox.shared.size(of: package).map(Format.bytes)].compactMap { $0 }.joined(separator: " · ") } ?? "Not installed. " + package.summary
+            var text = version.map { [$0, Toolbox.shared.size(of: package).map(Format.bytes)].compactMap { $0 }.joined(separator: " · ") } ?? package.summary
             if let share = model.installing[package] { text = "Installing… \(Int(share * 100)) %" } else if isBusy { text = "Checking…" } else if let problem = model.problems[package] { text = problem }
             if line.state.stringValue != text { (line.state.stringValue, line.state.toolTip) = (text, text + (version == nil ? "" : "\n" + package.summary)) }
             line.state.textColor = model.problems[package] != nil && !isBusy ? .systemRed : version == nil ? .secondaryLabelColor : .labelColor
@@ -274,12 +274,13 @@ final class SignInsPane: Pane, NSTableViewDataSource, NSTableViewDelegate {
         let now = model.settings, model = model
         row("Browser:", checkbox("Use its sign-in when a site asks for one", now.usesBrowserSession) { on in model.change { $0.usesBrowserSession = on } })
         row("", text("For downloads that start in the browser. XDM then keeps nothing.", isNote: true))
-        for (id, title, width) in [("site", "Site", 130), ("cookies", "Cookies", 60), ("saved", "Saved", 100), ("always", "Use Always", 74)] as [(String, String, CGFloat)] {
+        for (id, title, width) in [("site", "Site", 120), ("cookies", "Cookies", 52), ("saved", "Saved", 84), ("always", "Use Always", 68)] as [(String, String, CGFloat)] {
             let column = NSTableColumn(identifier: .init(id))
             (column.title, column.width) = (title, width)
             table.addTableColumn(column)
         }
         (table.dataSource, table.delegate, table.usesAlternatingRowBackgroundColors) = (self, self, true)
+        (table.style, table.intercellSpacing.width, table.columnAutoresizingStyle) = (.plain, 10, .firstColumnOnlyAutoresizingStyle)
         table.setAccessibilityLabel("Sign-ins")
         let scroll = NSScrollView()
         (scroll.documentView, scroll.borderType, scroll.hasVerticalScroller) = (table, .bezelBorder, true)
