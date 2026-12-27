@@ -248,7 +248,7 @@ final class Transfer: @unchecked Sendable {
         } catch { throw Self.cannotSave(to: folder, error) }
     }
 
-    /// macOS may ask whether XDM may use a folder such as Downloads. After a No, only the user can change that.
+    /// macOS guards some folders and disks. After a No to its question only the user can change that.
     private static func cannotSave(to folder: URL, _ error: Error) -> XDMError {
         var cause = error as NSError
         while let deeper = cause.userInfo[NSUnderlyingErrorKey] as? Error { cause = deeper as NSError }
