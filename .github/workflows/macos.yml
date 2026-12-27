@@ -1,7 +1,7 @@
 name: macOS Tahoe (Intel)
 on:
   push:
-    paths-ignore: ['**.md', 'docs/**']
+    paths-ignore: ['**.md', 'docs/**', 'scripts/lab/**', '.github/workflows/lab.yml']
   workflow_dispatch:
 permissions: { contents: read }
 concurrency: { group: "macos-${{ github.ref }}", cancel-in-progress: true }
