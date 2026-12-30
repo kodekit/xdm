@@ -1,6 +1,6 @@
 // The same steps on real pages, with the real yt-dlp. Needs a connection to the sites.
 //
-//   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video]
+//   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video or photo]
 //
 // With REST=1 the pointer rests on the video first, until the button names the best quality. TOOL=yt-dlp opens that tab of the menu.
 const fs = require('fs'), path = require('path'), os = require('os');
@@ -23,7 +23,7 @@ async function main() {
   step = 'wait for a video';
   await until('a video', () => page.evaluate(selector => {
     const v = [...document.querySelectorAll(selector)].find(v => v.getBoundingClientRect().width >= 200); // Facebook's is empty until you sign in
-    if (v) { v.muted = true; v.play().catch(() => {}); v.setAttribute('data-test', 'here'); }
+    if (v) { v.muted = true; v.play?.().catch(() => {}); v.setAttribute('data-test', 'here'); }
     return !!v;
   }, selector).catch(() => false), 25_000);
   await sleep(2500);

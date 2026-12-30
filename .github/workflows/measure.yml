@@ -32,3 +32,21 @@ jobs:
           echo "--- button's way"; $H look 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' 2>&1 | tail -20 || true
           for u in 'https://danbooru.donmai.us/posts?tags=bonocho' 'https://www.instagram.com/p/BsOGulcndj-/' 'https://bsky.app/profile/bsky.app' 'https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons.jpg' 'https://imgur.com/gallery/dqOyj'; do echo "--- $u"; $H look "$u" --with gallery-dl 2>&1 | head -8 || true; done
           mkdir -p /tmp/o; echo "--- get"; $H get 'https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons.jpg' --with gallery-dl -o /tmp/o; ls -lR /tmp/o
+      - name: Real pages in Chrome
+        if: always() && matrix.ref != 'version-2.0'
+        env:
+          XDM_APP: ${{ github.workspace }}/build/XDM.app/Contents/MacOS/XDM
+          XDM_BIN: ${{ github.workspace }}/build/XDM.app/Contents/Helpers
+          XDM_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          PLAYWRIGHT: /tmp/playwright/node_modules/playwright-core
+          SHOTS: ${{ github.workspace }}/build/shots
+          XDM_HOME: /tmp/xh
+        run: |
+          pkill -f 'MacOS/XDM' || true; mkdir -p build/shots; scripts/vm-icons.sh; npm install --silent --prefix /tmp/playwright playwright-core
+          sed -i.bak "s/args: process.env.HTTPS_PROXY.*: \[\] /args: ['--force-device-scale-factor=2'] /" Tests/e2e/live.js; grep -n 'scale-factor' Tests/e2e/live.js
+          TOOL=yt-dlp node Tests/e2e/live.js spring https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye 720p || true
+          node Tests/e2e/live.js commons 'https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons.jpg' Picture '.fullImageLink img' || true
+          node Tests/e2e/live.js bsky 'https://bsky.app/profile/bsky.app' '' 'a[href*="/post/"] img, img[src*=feed_thumbnail]' || true
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.ref != 'version-2.0'
+        with: { name: live, path: build/shots }

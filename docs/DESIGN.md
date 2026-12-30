@@ -3,7 +3,7 @@
 ## Goals
 
 A download manager for Intel Macs with Tahoe that does what people know from IDM: a button on every video with a choice
-of qualities, fast downloads over parallel connections, and a list to pause and resume them. Native, small, and quiet
+of qualities, one on photos, fast downloads over parallel connections, and a list to pause and resume them. Native, small, and quiet
 when there is nothing to do.
 
 Not goals: getting around copy protection, sign-ins or robot checks.
@@ -13,8 +13,8 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 ```
  Chrome                                        XDM.app
 ┌───────────────────────────────┐             ┌───────────────────────────────────────────────┐
-│ content.js   button on videos │             │ XDM          menu bar, notifications, always  │
-│ menu.js      a page per tool  │             │              there: 6 to 7 MB                 │
+│ content.js   videos, photos   │             │ XDM          menu bar, notifications, always  │
+│ menu.js      what there is    │             │              there: 6 to 7 MB                 │
 │ hook.js      hidden playlists │   native    │  XDMCore     Bridge   private sockets         │
 │ streams.js   media per tab    │  messaging  │              Manager  queue, list, transfers  │
 │ background.js choices, and    ├── xdm-host ─┤              Media    tools, qualities, FFmpeg│
@@ -34,9 +34,9 @@ Not goals: getting around copy protection, sign-ins or robot checks.
   `URLSession`, for networks with a proxy and for servers that turn curl away.
 - **HTTPDownload** writes every byte straight to its place in one part file. A small file beside it records what is done.
 - **StreamDownload** keeps one file per piece of a stream, so order does not matter and resuming is free.
-- **Toolbox** installs yt-dlp, Lux, you-get, gallery-dl, the Python for three of them, the complete FFmpeg and PhantomJS, each
-  when it is needed for the first time, and keeps them current.
-- **YTDLP, Lux, YouGet, GalleryDL** each translate one tool into the same description of what there is. An **Errand** is what they
+- **Toolbox** installs yt-dlp, gallery-dl, the Python for them and the complete FFmpeg, each when it is needed for the first
+  time, and keeps them current. Every start of yt-dlp gets the JavaScript engine from here, whether a button or the user asked.
+- **YTDLP, GalleryDL** each translate one tool into the same description of what there is. An **Errand** is what they
   get: the link, the sign-in, the options.
 - **Prober** answers "what is behind this link?" once for the menu and once for the download, from the same lookup, which it
   remembers for ten minutes. That is what makes looking ahead worthwhile.
@@ -50,7 +50,7 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 2. Half a second later `background.js` asks the app what there is: for the address of the post the video belongs to on a site
    yt-dlp knows, elsewhere for the video's own address or the streams the tab has loaded. One such question at a time, the
    latest first, and none that starts a tool on a site nobody knows. When the answer is there, the button names the best quality.
-3. A click asks the same again, and the app answers from memory. The other tools are asked when someone opens their page.
+3. A click asks the same again, and the app answers from memory.
 4. Menu rows are labels only; the page never learns addresses or cookies.
 5. The choice goes back with the lookup's token. The download starts without a second lookup.
 6. Picture and sound arrive in parallel, FFmpeg joins them without re-encoding, and the file moves to its folder.
@@ -60,20 +60,24 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 
 If yt-dlp fails on a site it should know, the streams the tab has loaded are offered instead.
 
+## How a photo is found
+
+`galleries.js` lists the sites gallery-dl knows (`scripts/gallery-sites.py` makes it). `sites.js` finds the address of the post: the
+link the photo is in, else the page itself if it is a post, else the only post around the photo. If none fits, it is the page
+with everything on it, such as a search or a profile. gallery-dl is asked only after a click, never ahead, because these sites
+soon refuse whoever asks too often.
+
 ## Safety
 
 - The socket lies in a folder only the user can open. Chrome lets only XDM's own extension start `xdm-host`.
-- A request from the browser cannot name a folder, a program or options, only one of the four tools. The tools can run commands
+- A request from the browser cannot name a folder, a program or options, only one of the two tools. The tools can run commands
   if told to, so options come only from the app's own windows or the command line.
 - Cookies are handed to a tool only after a site has asked for a sign-in, in a file that is deleted right after. They stay
-  with a download until it is finished and are never written to logs. Lux takes them only on its command line, which other
-  programs of the same user can see, so it gets no more than those the page itself would get.
+  with a download until it is finished and are never written to logs.
 - Sign-ins the user keeps are in a file only the user can read. The browser can add and remove them, but not read them.
 - File names from servers cannot leave the download folder or hide the file.
 - The tools come from their makers' own releases over HTTPS and must match the published checksums. Each has to run once before
   it replaces the previous version. Python runs them without looking at any other Python on the Mac.
-- PhantomJS has not been maintained since 2018 and runs code from websites. It is only fetched for the few sites that need it,
-  and runs in a sandbox that lets it see and change nothing but its own temporary folder.
 
 ## Light
 
@@ -91,7 +95,7 @@ If yt-dlp fails on a site it should know, the streams the tab has loaded are off
 | The window process after every window was open | 52 |
 | 20 seconds after the last window was closed | 6.3 |
 
-While yt-dlp, Lux, you-get, gallery-dl or FFmpeg run, they are programs of their own with their own memory.
+While yt-dlp, gallery-dl or FFmpeg run, they are programs of their own with their own memory.
 
 ## Tests
 

@@ -4,8 +4,10 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 
 - **A button on every video** in Chrome, Edge, Brave and their relatives. While you watch, XDM already finds out what there is,
   so the list of qualities is there when you click.
-- **Four tools to choose from**: yt-dlp, Lux, you-get and gallery-dl, each with a page of its own in the menu, because each
-  finds different things. XDM installs them from their makers when they are needed, and keeps them up to date.
+- **A button on photos** on the 400 sites that [gallery-dl](https://github.com/mikf/gallery-dl) knows, such as Instagram, X,
+  Reddit, Pinterest and Flickr: one picture, the whole post or a whole profile.
+- **Two tools do the reading**: yt-dlp for videos and gallery-dl for photos. XDM installs them from their makers when they are
+  needed, and keeps them up to date.
 - **YouTube, Instagram, Facebook** and thousands of other sites, with the sign-in from your browser where a site asks for one.
 - **Streams without a link**: HLS (`.m3u8`, `.ts`), also when the page hides the address, uses it only once or encrypts the pieces.
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a
@@ -33,7 +35,7 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
    xattr -dr com.apple.quarantine /Applications/XDM.app
    ```
 
-3. XDM fetches yt-dlp by itself. The other tools come when you use them for the first time.
+3. XDM fetches yt-dlp by itself. gallery-dl comes when you use it for the first time.
 
 ### Set up the browser
 
@@ -50,8 +52,11 @@ After an update of XDM, click the round arrow on XDM's card in `chrome://extensi
 ## Use
 
 Move the pointer over a video, click **Download**, pick a quality. When the button names one, such as *Download · 1080p*, the
-list is ready. The tabs at the top of the list ask another tool. *Original formats* at the end shows every track the site has,
-each as it is.
+list is ready. *Original formats* at the end shows every track the site has, each as it is.
+
+On sites with photos, move the pointer over one and click **Photos**. The list has every file of the post, and *All files* at the
+top puts them into a folder. For everything on a page, such as a profile or a search, open that page and click XDM in the toolbar.
+Many of these sites, Instagram among them, want you to be signed in. XDM then uses the sign-in in your browser.
 
 The toolbar icon lists all videos and streams of a page, and the context menu has *Download link with XDM*. In the app, ⌘V adds
 the links you have copied, and *Read by* in the Add window chooses the tool.
@@ -86,7 +91,7 @@ other tools this happens by itself.
 
 If a site asks for a sign-in, XDM uses the one in your browser, just for that download. To use it for links you paste into the
 app as well, open the site, click XDM in the toolbar and turn on **Keep my sign-in**. *Settings → Sign-ins* lists what is kept,
-removes it, and takes cookies from a file. All four tools use it.
+removes it, and takes cookies from a file. Both tools use it.
 
 ### Convert
 
@@ -100,7 +105,7 @@ without it.
 
 ### Run the tools yourself
 
-*Tools → Run a Command…* (⌘T) runs yt-dlp, Lux, you-get and gallery-dl with whatever you type, and nothing else. *Settings →
+*Tools → Run a Command…* (⌘T) runs yt-dlp and gallery-dl with whatever you type, and nothing else. *Settings →
 Tools* has options for all downloads with a tool, and gallery-dl's own configuration file.
 
 The same in Terminal:
@@ -110,7 +115,7 @@ The same in Terminal:
 ```
 
 ```bash
-/Applications/XDM.app/Contents/Helpers/xdm look "https://www.instagram.com/reel/…" --with lux
+/Applications/XDM.app/Contents/Helpers/xdm get "https://www.instagram.com/p/…" --with gallery-dl --quality all
 ```
 
 ```bash
@@ -123,6 +128,7 @@ kept.
 ## What it does not do
 
 - Copy-protected streams (Netflix, Spotify, Disney+ and so on). They are recognised and refused.
+- A few sites, such as iq.com, for which yt-dlp needs PhantomJS. That browser has not been maintained since 2018.
 - Sites that insist on a robot check. YouTube does so in some networks. Signing in to YouTube in the browser usually helps.
 
 ## Privacy
@@ -145,7 +151,8 @@ scripts/build-app.sh
 This makes `build/XDM.app` and `build/XDM.dmg`. The first time it also builds FFmpeg from source, which takes about three
 minutes. `ARCH=arm64 scripts/build-app.sh` builds for Apple silicon.
 
-How it works and why is described in [docs/DESIGN.md](docs/DESIGN.md) and [docs/RESEARCH.md](docs/RESEARCH.md).
+How it works and why is described in [docs/DESIGN.md](docs/DESIGN.md) and [docs/RESEARCH.md](docs/RESEARCH.md). What changed
+from version to version is in [CHANGELOG.md](CHANGELOG.md).
 
 ### Tests
 
@@ -169,10 +176,8 @@ Downloaded when needed, and checked against the makers' checksums:
 
 | | From | Licence |
 | --- | --- | --- |
-| [yt-dlp](https://github.com/yt-dlp/yt-dlp), [you-get](https://github.com/soimort/you-get), [gallery-dl](https://github.com/mikf/gallery-dl) | pypi.org | Unlicense, MIT, GPL 2 |
-| [Lux](https://github.com/iawia002/lux) | its releases on GitHub | MIT |
-| [Python](https://github.com/astral-sh/python-build-standalone), which runs the first three | its releases on GitHub | PSF |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp), [gallery-dl](https://github.com/mikf/gallery-dl) | pypi.org | Unlicense, GPL 2 |
+| [Python](https://github.com/astral-sh/python-build-standalone), which runs both | its releases on GitHub | PSF |
 | [FFmpeg, complete](https://ffmpeg.martin-riedl.de) | martin-riedl.de. FFmpeg itself only publishes source code. XDM also checks the signature | GPL |
-| [PhantomJS](https://phantomjs.org), for a few sites such as iq.com | its npm package's releases on GitHub | BSD |
 
 Please respect the rights of the people whose work you download.
