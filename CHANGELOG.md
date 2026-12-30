@@ -5,6 +5,10 @@
 - **Photos**: a button on photos on the sites gallery-dl knows, and a *Photos* tab in the toolbar popup for whole pages. It can be
   turned off there.
 - **Fixed**: yt-dlp in *Run a Command…* and `xdm run` could not read YouTube, because it was started without a JavaScript engine.
+<<<<<<< HEAD
+=======
+- **Fixed**: gallery-dl could not list pages that lead to further ones, such as profiles, albums and feeds.
+>>>>>>> version-3.0
 - **Fixed**: commands copied over several lines with `\` at the end work, and macOS no longer turns `--` into a dash while typing.
 - **Removed**: Lux, you-get and PhantomJS. XDM deletes its copies of them at the first start. Unfinished downloads of Lux and
   you-get go on with yt-dlp.

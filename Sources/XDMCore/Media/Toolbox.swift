@@ -148,12 +148,24 @@ public actor Toolbox {
     }
 
     /// Runs a module with nothing around it: no settings, packages or folders of another Python get in.
+    /// gallery-dl 1.32 forgets where to write when a page leads to further ones, as every profile does, and it has to answer
+    /// line by line (`output.jsonl`). It is told here, which does nothing once that is repaired.
     private static let launcher = """
         import runpy, sys, warnings
         warnings.filterwarnings("ignore", message=".*in sys.modules after import")
         folders, module, name = sys.argv[1:4]
         sys.path[:0] = folders.splitlines()
         sys.argv[:] = [name] + sys.argv[4:]
+        if module == "gallery_dl":
+            try:
+                from gallery_dl.job import DataJob
+                write = DataJob.out
+                def out(job, message):
+                    job.file = job.file or sys.stdout
+                    write(job, message)
+                DataJob.out = out
+            except (ImportError, AttributeError):
+                pass
         runpy.run_module(module, run_name="__main__")
         """
 
