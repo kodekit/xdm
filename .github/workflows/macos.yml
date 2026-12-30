@@ -1,8 +1,5 @@
 name: macOS Tahoe (Intel)
-on:
-  push:
-    paths-ignore: ['**.md', 'docs/**']
-  workflow_dispatch:
+on: workflow_dispatch
 permissions: { contents: read }
 jobs:
   app:

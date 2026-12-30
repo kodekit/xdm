@@ -129,11 +129,8 @@ kept.
 
 - Copy-protected streams (Netflix, Spotify, Disney+ and so on). They are recognised and refused.
 - A few sites, such as iq.com, for which yt-dlp needs PhantomJS. That browser has not been maintained since 2018.
-<<<<<<< HEAD
-=======
 - One picture out of a page with many posts, if you gave gallery-dl options of your own in *Settings*: it counts per post and may
   bring another one. Without such options XDM fetches the picture itself, and it is always the right one.
->>>>>>> version-3.0
 - Sites that insist on a robot check. YouTube does so in some networks. Signing in to YouTube in the browser usually helps.
 
 ## Privacy

@@ -74,11 +74,8 @@ Monitor counts it (physical footprint), with small programs written for the purp
   mends its holes any more, so version 3 is without it.
 - **yt-dlp without a JavaScript engine** warns and then finds hardly any formats on YouTube. By itself it only looks for Deno.
   Version 2 named `xdm-js` to it for the button but not for typed commands, which therefore failed.
-<<<<<<< HEAD
-=======
 - **gallery-dl 1.32** cannot do `--resolve-json` line by line if a page queues others: the jobs for those have no output
   (`'NoneType' object has no attribute 'write'`). `Toolbox.launcher` gives them one.
->>>>>>> version-3.0
 - **gallery-dl** waits for a minute and more when a site gets too many requests. That is right for a download, but not while
   someone looks at a menu, so XDM shortens it there and says what the matter is.
 - **Instagram** has sound and picture together up to 720p and separate beyond. **Facebook** has two complete versions
