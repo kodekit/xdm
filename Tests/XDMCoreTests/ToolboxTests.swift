@@ -95,7 +95,7 @@ final class ToolboxTests: XCTestCase {
         XCTAssertNil(toolbox.version(of: .ytdlp))
         let command = try await toolbox.command(for: .ytdlp), answer = try await command.run(["--print", "x"])
         XCTAssertEqual(answer.text, "1.0\n")
-        XCTAssertEqual(fake.runs.last, "yt_dlp --print x")
+        XCTAssertTrue(fake.runs.last!.hasPrefix("yt_dlp ") && fake.runs.last!.hasSuffix(" --print x"), "with an engine for JavaScript in between, if there is one")
         XCTAssertTrue(fake.pip.last!.hasSuffix("yt-dlp[default,curl-cffi]==1.0"), "with everything it needs to look like a browser")
         XCTAssertEqual(toolbox.version(of: .ytdlp), "1.0")
         XCTAssertEqual(toolbox.version(of: .python), "3.13.18")

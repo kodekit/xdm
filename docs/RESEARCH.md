@@ -33,6 +33,8 @@ Monitor counts it (physical footprint), with small programs written for the purp
   that memory until the program ends. Two programs solve both.
 - Downloading in version 1, without a window: usually 11.5 MB, at most 17.3, nearly all of it in `URLSession`. The same engine
   on top of the libcurl in macOS: 4.0 to 4.6 MB for the whole program, with the same speed.
+- The background program of 2.0 and 3.0, on the same kind of machine: 6.3 and 6.3 MB idle, 7.3 and 7.5 while downloading, 7.1 and
+  7.2 with the window open. The window itself takes 21 MB in both, and nothing once it is closed.
 - Small things add up: icons from SF Symbols, `FileHandle` and JSON of any size leave buffers behind. XDM draws its menu bar
   icon itself, reads files with plain system calls, and hands freed memory back to macOS when a job is done.
 
@@ -72,6 +74,8 @@ Monitor counts it (physical footprint), with small programs written for the purp
   mends its holes any more, so version 3 is without it.
 - **yt-dlp without a JavaScript engine** warns and then finds hardly any formats on YouTube. By itself it only looks for Deno.
   Version 2 named `xdm-js` to it for the button but not for typed commands, which therefore failed.
+- **gallery-dl 1.32** cannot do `--resolve-json` line by line if a page queues others: the jobs for those have no output
+  (`'NoneType' object has no attribute 'write'`). `Toolbox.launcher` gives them one.
 - **gallery-dl** waits for a minute and more when a site gets too many requests. That is right for a download, but not while
   someone looks at a menu, so XDM shortens it there and says what the matter is.
 - **Instagram** has sound and picture together up to 720p and separate beyond. **Facebook** has two complete versions

@@ -13,11 +13,13 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a
   restart, and even if the link has died in the meantime: give it a new one and it goes on where it stopped.
 - **Original files first**, as the site has them, without converting. If you want another format, there are 32.
-- **Light**: about 6 MB of memory in the background, also while it downloads.
+- **Light**: 6 to 8 MB of memory in the background, also while it downloads.
+
+![The button on a video, with its qualities](docs/images/button.jpg)
 
 ![The list of downloads](docs/images/list.png)
 
-<sub>Film in the picture: <a href="https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye">Spring</a> by Blender Studio, CC BY.</sub>
+<sub>Film in the pictures: <a href="https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye">Spring</a> by Blender Studio, CC BY.</sub>
 
 ## Install
 
@@ -127,6 +129,8 @@ kept.
 
 - Copy-protected streams (Netflix, Spotify, Disney+ and so on). They are recognised and refused.
 - A few sites, such as iq.com, for which yt-dlp needs PhantomJS. That browser has not been maintained since 2018.
+- One picture out of a page with many posts, if you gave gallery-dl options of your own in *Settings*: it counts per post and may
+  bring another one. Without such options XDM fetches the picture itself, and it is always the right one.
 - Sites that insist on a robot check. YouTube does so in some networks. Signing in to YouTube in the browser usually helps.
 
 ## Privacy
