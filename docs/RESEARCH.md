@@ -65,11 +65,13 @@ Monitor counts it (physical footprint), with small programs written for the purp
   real YouTube puzzle: same answers.
 - **The yt-dlp program**: the single-file build unpacks itself at every start, and every Python tool would bring a Python of its
   own. XDM installs one Python and the packages the makers publish on pypi.org. *Measured* on Tahoe: yt-dlp then starts in 0.7
-  seconds, gallery-dl in 0.2, you-get in 0.3, and Lux, which needs no Python, in 0.1.
-- **Every tool finds something else.** yt-dlp knows the most sites and all their formats. Lux and you-get are strong on Asian
-  sites, gallery-dl on pictures and whole profiles. None of them can take the place of the others, so each has a page in the menu.
-- **iq.com** and a few others need PhantomJS, a browser without windows that ended in 2018. *Measured*: its Intel build still runs
-  on Tahoe. It is confined, because it runs the code of websites and nobody mends its holes any more.
+  seconds, gallery-dl in 0.2.
+- **Two tools are enough.** yt-dlp knows the most sites and all their formats, gallery-dl pictures and whole profiles. Version 2
+  also had Lux and you-get. By December 2026 both failed on YouTube, so version 3 is without them.
+- **iq.com** and a few others need PhantomJS, a browser without windows that ended in 2018. It runs the code of websites and nobody
+  mends its holes any more, so version 3 is without it.
+- **yt-dlp without a JavaScript engine** warns and then finds hardly any formats on YouTube. By itself it only looks for Deno.
+  Version 2 named `xdm-js` to it for the button but not for typed commands, which therefore failed.
 - **gallery-dl** waits for a minute and more when a site gets too many requests. That is right for a download, but not while
   someone looks at a menu, so XDM shortens it there and says what the matter is.
 - **Instagram** has sound and picture together up to 720p and separate beyond. **Facebook** has two complete versions
@@ -122,8 +124,8 @@ VP9, DNxHR, FFV1, Theora, WMV, MPEG-4 in AVI, everything in MKV and WebM, DTS, T
 
 ## Sources
 
-[Lux](https://github.com/iawia002/lux) · [you-get](https://github.com/soimort/you-get) · [gallery-dl](https://github.com/mikf/gallery-dl) ·
-[PhantomJS](https://phantomjs.org/download.html) · [Python builds](https://github.com/astral-sh/python-build-standalone) ·
+[gallery-dl](https://github.com/mikf/gallery-dl) ·
+[Python builds](https://github.com/astral-sh/python-build-standalone) ·
 [complete FFmpeg for Macs](https://ffmpeg.martin-riedl.de) ·
 [macOS 26 on GitHub's machines](https://github.blog/changelog/2026-02-26-macos-26-is-now-generally-available-for-github-hosted-runners/) ·
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [its JavaScript engines](https://github.com/yt-dlp/yt-dlp/wiki/EJS) ·
