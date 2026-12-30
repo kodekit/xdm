@@ -1,7 +1,7 @@
 import { ask, cookiesOf } from './app.js';
 
 const $ = id => document.getElementById(id);
-const defaults = { button: true, excluded: [], takeover: true, ahead: true };
+const defaults = { button: true, photos: true, excluded: [], takeover: true, ahead: true };
 const settings = await chrome.storage.local.get(defaults);
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const isWeb = /^https?:/.test(tab?.url ?? ''), host = isWeb ? new URL(tab.url).hostname : '';
@@ -19,7 +19,7 @@ if (isWeb) {
 
 // Settings
 
-for (const name of ['button', 'takeover', 'ahead']) {
+for (const name of ['button', 'photos', 'takeover', 'ahead']) {
   $(name).checked = settings[name];
   $(name).onchange = event => chrome.storage.local.set({ [name]: event.target.checked });
 }

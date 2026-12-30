@@ -106,7 +106,6 @@ final class GeneralPane: Pane {
         let folder = FolderChooser(now.folder) { url in model.change { $0.folder = url } }
         folder.widthAnchor.constraint(equalToConstant: 390).isActive = true
         row("Save to:", folder)
-        row("", checkbox("Sort files into Videos, Music, Documents and so on", now.usesCategoryFolders) { on in model.change { $0.usesCategoryFolders = on } })
         row("When finished:", checkbox("Show a notification", now.showsNotifications) { on in model.change { $0.showsNotifications = on } })
         let box = checkbox("Open XDM in the menu bar", false) { [weak self] in self?.openAtLogin($0) }
         atLogin = box
@@ -224,8 +223,8 @@ final class ToolsPane: Pane, NSTextFieldDelegate {
             let title = version == nil ? "Install" : "Update"
             if line.act.title != title { line.act.title = title }
             line.act.isEnabled = !isBusy
-            // Python and PhantomJS never change.
-            line.act.isHidden = version != nil && [.python, .phantomjs].contains(package)
+            // Python never changes.
+            line.act.isHidden = version != nil && package == .python
             // Without yt-dlp and what runs it XDM would only fetch them again.
             line.remove.isHidden = version == nil || [.python, .ytdlp].contains(package)
             line.remove.isEnabled = !isBusy
@@ -288,7 +287,7 @@ final class SignInsPane: Pane, NSTableViewDataSource, NSTableViewDelegate {
         row("Kept by XDM:", scroll)
         remove.whenUsed { [weak self] in self?.removeSelected() }
         row("", NSStackView(views: [NSButton(title: "Add…", target: nil, action: nil).whenUsed { [weak self] in self?.add() }, remove]))
-        row("", text("The easy way: open the site in your browser, click the XDM button in its toolbar, and turn on “Keep my sign-in”. All four tools then use it, also for links you paste here. "
+        row("", text("The easy way: open the site in your browser, click the XDM button in its toolbar, and turn on “Keep my sign-in”. Both tools then use it, also for links you paste here. "
                      + "It stays on this Mac, in a file only you can read. Anyone who has these cookies can use your account.", isNote: true))
     }
 

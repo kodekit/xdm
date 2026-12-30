@@ -1,7 +1,7 @@
 import AppKit
 import XDMCore
 
-/// Runs the tools with whatever the user types, as in a terminal. Only these four programs, and no shell in between.
+/// Runs the tools with whatever the user types, as in a terminal. Only these two programs, and no shell in between.
 @MainActor
 final class CommandWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private let model = Model.shared
@@ -80,13 +80,17 @@ final class CommandWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
     private func showTool() {
         switch tool {
         case .ytdlp: line.placeholderString = "-F https://www.youtube.com/watch?v=…"
-        case .lux: line.placeholderString = "-i https://www.bilibili.com/video/…"
-        case .youget: line.placeholderString = "--info https://www.bilibili.com/video/…"
         case .gallery: line.placeholderString = "--range 1-10 https://www.instagram.com/…"
         }
     }
 
     // MARK: Typing
+
+    /// macOS may turn `--` into a dash and quotes into curly ones while someone types. No tool understands those.
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        guard let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView else { return }
+        (editor.isAutomaticDashSubstitutionEnabled, editor.isAutomaticQuoteSubstitutionEnabled, editor.isAutomaticTextReplacementEnabled) = (false, false, false)
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
@@ -135,7 +139,7 @@ final class CommandWindow: NSWindowController, NSWindowDelegate, NSTextFieldDele
                 try await model.ask(.install(tool.package))
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var signIn: [String] = []
-                if withSignIns { (signIn, file) = try SignIns.arguments(for: tool, words) }
+                if withSignIns { (signIn, file) = try SignIns.arguments() }
                 let status = try await Toolbox.shared.command(for: tool).run(signIn + words, in: folder) { data in arrived.with { $0.append(data) } }
                 text = status == 0 ? "Done" : "Ended with code \(status)"
             } catch is CancellationError { text = "Stopped" } catch { text = error.localizedDescription }

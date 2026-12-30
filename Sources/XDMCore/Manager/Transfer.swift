@@ -62,7 +62,7 @@ final class Transfer: @unchecked Sendable {
             await report(.finishing)
             finishing.with { $0 = 0 }
             let file = try await prober.toolbox.convert(item.url, to: format, in: work) { [finishing] done in finishing.with { $0 = done } }
-            outcome = .finished(try deliver(file, as: name ?? item.title, isSorted: false), note: nil)
+            outcome = .finished(try deliver(file, as: name ?? item.title), note: nil)
         }
         try? FileManager.default.removeItem(at: work)
         return outcome
@@ -245,7 +245,7 @@ final class Transfer: @unchecked Sendable {
         let order = Errand.Order(choice: choice, folder: work.appendingPathComponent(tool.rawValue, isDirectory: true), name: working, connections: settings.connections,
                                  speedLimit: settings.speedLimit, notes: details.hasNotes && isFresh ? prober.notes(details.info.token) : nil)
         let (file, note) = try await errand.download(order) { new in progress.with { $0 = new } }
-        if order.isWhole { return .finished(try deliver(file, as: name ?? working, category: .pictures), note: note) }
+        if order.isWhole { return .finished(try deliver(file, as: name ?? working), note: note) }
         // gallery-dl names files the way their site does, unless the user has a better idea.
         let ownName = tool == .gallery || name != item.name ? name.map { Self.removingMediaExtension($0) + "." + file.pathExtension } : nil
         return .finished(try deliver(file, as: ownName ?? file.lastPathComponent), note: note)
@@ -262,12 +262,9 @@ final class Transfer: @unchecked Sendable {
 
     private static let delivery = NSLock()
 
-    /// - Parameters:
-    ///   - file: or a folder full of them.
-    ///   - isSorted: put it into the folder for its kind, if that is what the user wants.
-    private func deliver(_ file: URL, as name: String, category: Category? = nil, isSorted: Bool = true) throws -> URL {
-        var folder = goal.current.folder
-        if isSorted, settings.usesCategoryFolders, folder == settings.folder { folder.appendPathComponent((category ?? Category(filename: name)).folderName, isDirectory: true) }
+    /// - Parameter file: or a folder full of them.
+    private func deliver(_ file: URL, as name: String) throws -> URL {
+        let folder = goal.current.folder
         // Two downloads may finish at the same moment under the same name.
         Self.delivery.lock()
         defer { Self.delivery.unlock() }
@@ -363,19 +360,5 @@ final class Transfer: @unchecked Sendable {
         }
         if pieces.allSatisfy({ $0.fraction != nil }) { a.fraction = min(1, done) }
         return a
-    }
-}
-
-extension Category {
-    public var folderName: String {
-        switch self {
-        case .video: return "Videos"
-        case .music: return "Music"
-        case .pictures: return "Pictures"
-        case .documents: return "Documents"
-        case .programs: return "Programs"
-        case .archives: return "Archives"
-        case .other: return "Other"
-        }
     }
 }

@@ -2,7 +2,7 @@
 //
 //   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video]
 //
-// With REST=1 the pointer rests on the video first, until the button names the best quality. TOOL=Lux opens that tool's page of the menu.
+// With REST=1 the pointer rests on the video first, until the button names the best quality. TOOL=yt-dlp opens that tab of the menu.
 const fs = require('fs'), path = require('path'), os = require('os');
 const { root, sleep, until, launch, startApp, ask, find, rows, click, openMenu } = require('./browser.js');
 

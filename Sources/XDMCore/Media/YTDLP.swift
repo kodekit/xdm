@@ -16,7 +16,6 @@ enum YTDLP {
     private static func run(_ errand: Errand, _ arguments: [String], known: URL? = nil, onLine: (@Sendable (String) -> Void)? = nil) async throws -> Subprocess.Result {
         var all = ["--ignore-config", "--color", "never", "--socket-timeout", "20", "--cache-dir", Paths.cache.appendingPathComponent("yt-dlp").path,
                    "--extractor-args", "generic:impersonate"]
-        if let engine = Helpers.javaScript { all += ["--no-js-runtimes", "--js-runtimes", engine] }
         if let referer = errand.referer { all += ["--referer", referer] }
         // Some sites only accept a session from the browser it was started in.
         if errand.session?.isEmpty == false, let agent = errand.userAgent { all += ["--user-agent", agent] }
@@ -188,6 +187,7 @@ enum YTDLP {
         if has("timed out", "failed to resolve", "getaddrinfo", "network is unreachable", "connection refused", "connection reset") {
             return XDMError(.network, "The site could not be reached. \(message)")
         }
+        if has("phantomjs") { return XDMError(.unsupported, "This site only works with PhantomJS, a browser that is no longer maintained. XDM does not use it.") }
         if has("unable to extract", "nsig", "signature") {
             return XDMError(.extractor, "The site has changed and yt-dlp needs an update to read it. (\(message))")
         }

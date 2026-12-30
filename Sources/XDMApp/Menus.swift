@@ -63,7 +63,7 @@ enum MainMenu {
     }
 
     private static func about() {
-        let credits = NSMutableAttributedString(string: "Websites are read by yt-dlp (public domain), Lux (MIT), you-get (MIT) and gallery-dl (GPL 2).\nFFmpeg (LGPL 2.1) and LAME (LGPL 2) join and convert files.",
+        let credits = NSMutableAttributedString(string: "Websites are read by yt-dlp (public domain) and gallery-dl (GPL 2).\nFFmpeg (LGPL 2.1) and LAME (LGPL 2) join and convert files.",
                                                 attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         let centered = NSMutableParagraphStyle()
         centered.alignment = .center

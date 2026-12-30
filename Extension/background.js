@@ -1,12 +1,13 @@
 // Works out what a menu offers and passes the choice on to the app. The menus themselves live in web pages,
 // so they only get to see labels and send back which row was clicked.
 
+import './galleries.js';
 import './sites.js';
 import './takeover.js';
 import { ask, cookiesFor, cookiesFrom, headersFor } from './app.js';
 import { streamsIn, noticed } from './streams.js';
 
-const TOOLS = ['yt-dlp', 'lux', 'you-get', 'gallery-dl'];
+const TOOLS = ['yt-dlp', 'gallery-dl'];
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'playlist' && sender.tab && typeof message.url === 'string') noticed(sender.tab.id, sender.documentId, message);

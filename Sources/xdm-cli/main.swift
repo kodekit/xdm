@@ -8,7 +8,7 @@ usage: xdm look <link> [-w <tool>]     show what a link offers
        xdm get <link> [options]        download it here and now
        xdm add <link> ...              hand links to the running app
        xdm convert <file> <format>     make another kind of file out of it, next to it
-       xdm run <tool> [arguments]      run yt-dlp, lux, you-get or gallery-dl by hand
+       xdm run <tool> [arguments]      run yt-dlp or gallery-dl by hand
        xdm tools                       show what is installed
        xdm tools install <name> ...    also: remove, and update, for all if none is named
 

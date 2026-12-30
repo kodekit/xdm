@@ -98,26 +98,40 @@ final class ToolDownloadTests: ManagerCase {
 
     /// With options the tool they are for does the whole job.
     func testOptionsForAnotherTool() async throws {
-        let lux = FakeTool(scratch, .lux)
-        lux.save(#"[{"site": "x", "title": "A film", "type": "video", "streams": {"hd": {"quality": "1080P", "parts": [{"url": "http://127.0.0.1:1/x", "size": 5, "ext": "mp4"}], "size": 5, "ext": "mp4"}}}]"#)
-        lux.answer(#"case "$*" in *-j*) cat "$D/text";; *) printf 12345 > "$out/A film.mp4";; esac"#)
-        await manager.update { $0.options = [.lux: "--retry 3", .ytdlp: "--not-for-lux"] }
-        await manager.add(item(Want(), .lux, options: "--start 2"))
+        let gallery = gallery()
+        await manager.update { $0.options = [.gallery: "--write-metadata", .ytdlp: "--not-for-gallery-dl"] }
+        await manager.add(item(Want(.file, id: "2"), .gallery, options: "--no-mtime"))
         let done = try await result()
-        XCTAssertEqual(done.file?.lastPathComponent, "A film.mp4", done.error ?? "")
-        XCTAssertEqual(done.tool, .lux)
-        XCTAssertTrue(lux.calls[0].hasPrefix("-j --retry 3 --start 2 "), lux.calls[0])
-        XCTAssertTrue(lux.calls[1].contains("-O A film -f hd --retry 3 --start 2 "), lux.calls[1])
+        XCTAssertEqual(done.state, .completed, done.error ?? "")
+        XCTAssertEqual(done.tool, .gallery)
+        XCTAssertTrue(gallery.calls[0].hasSuffix("--write-metadata --no-mtime \(page)"), gallery.calls[0])
+        XCTAssertTrue(gallery.calls[1].contains("--range 2 --write-metadata --no-mtime "), gallery.calls[1])
         XCTAssertEqual(fake.calls, [], "yt-dlp has nothing to do with it")
     }
 
     func testSettingsForEachTool() throws {
         var settings = Settings()
-        settings.options = [.gallery: "--range 1-5", .youget: "-l"]
+        settings.options = [.gallery: "--range 1-5", .ytdlp: "-4"]
         try settings.save()
         XCTAssertEqual(Settings.load(), settings)
         XCTAssertTrue(try String(contentsOf: Paths.settings, encoding: .utf8).contains(#""gallery-dl" : "--range 1-5""#), "somebody may want to edit this by hand")
-        XCTAssertEqual(settings.probing(.gallery, "--no-skip 'a b'").arguments, [.gallery: ["--range", "1-5", "--no-skip", "a b"], .youget: ["-l"]])
-        XCTAssertEqual(settings.probing(nil, "-4").arguments[.ytdlp], ["-4"], "nobody named means yt-dlp")
+        XCTAssertEqual(settings.probing(.gallery, "--no-skip 'a b'").arguments, [.gallery: ["--range", "1-5", "--no-skip", "a b"], .ytdlp: ["-4"]])
+        XCTAssertEqual(settings.probing(nil, "-6").arguments[.ytdlp], ["-4", "-6"], "nobody named means yt-dlp")
+    }
+
+    /// Version 2 had more tools and settings. Neither its list nor its settings may be lost.
+    func testReadsWhatVersion2Left() throws {
+        let old = Data(#"{"usesCategoryFolders": true, "connections": 4, "options": {"lux": "-x", "you-get": "-l", "gallery-dl": "--range 1-5"}}"#.utf8)
+        let settings = try JSONDecoder().decode(Settings.self, from: old)
+        XCTAssertEqual(settings.connections, 4)
+        XCTAssertEqual(settings.options, [.gallery: "--range 1-5"])
+        var item = Item(url: page, source: .media(Want()), folder: downloads)
+        item.tool = .gallery
+        let now = String(decoding: try JSONEncoder().encode([item]), as: UTF8.self)
+        for (name, tool) in [("lux", Tool.ytdlp), ("you-get", .ytdlp), ("gallery-dl", .gallery)] {
+            let then = now.replacingOccurrences(of: "\"tool\":\"gallery-dl\"", with: "\"tool\":\"\(name)\"")
+            XCTAssertEqual(try JSONDecoder().decode([Item].self, from: Data(then.utf8)).first?.tool, tool)
+        }
+        XCTAssertThrowsError(try JSONDecoder().decode([Tool].self, from: Data(#"["rm"]"#.utf8)))
     }
 }

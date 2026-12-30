@@ -2,13 +2,11 @@ import Foundation
 
 /// What XDM fetches on demand instead of carrying it around.
 public enum Package: String, Codable, CaseIterable, Sendable {
-    case ytdlp = "yt-dlp", lux, youget = "you-get", gallery = "gallery-dl"
-    /// What three of the tools are written in.
+    case ytdlp = "yt-dlp", gallery = "gallery-dl"
+    /// What both tools are written in.
     case python
     /// With every codec there is. The small one inside XDM joins videos and makes the usual sound files.
     case ffmpeg
-    /// A browser without a window. A few sites only tell yt-dlp where a video is after it ran their scripts.
-    case phantomjs
 
     public var tool: Tool? { Tool(rawValue: rawValue) }
 
@@ -16,27 +14,25 @@ public enum Package: String, Codable, CaseIterable, Sendable {
         switch self {
         case .python: return "Python"
         case .ffmpeg: return "FFmpeg"
-        case .phantomjs: return "PhantomJS"
         default: return tool!.name
         }
     }
 
     public var summary: String {
         switch self {
-        case .python: return "Runs yt-dlp, you-get and gallery-dl"
+        case .python: return "Runs yt-dlp and gallery-dl"
         case .ffmpeg: return "Converts to every format"
-        case .phantomjs: return "Helps yt-dlp with a few sites, such as iq.com"
         default: return tool!.summary
         }
     }
 
-    var isWrittenInPython: Bool { tool != nil && self != .lux }
+    var isWrittenInPython: Bool { tool != nil }
 }
 
 extension Tool {
     public var package: Package { Package(rawValue: rawValue)! }
     fileprivate var module: String { rawValue.replacingOccurrences(of: "-", with: "_") }
-    /// A program to use in place of the installed one, for tests: `XDM_YTDLP`, `XDM_LUX`, `XDM_YOUGET`, `XDM_GALLERYDL`.
+    /// A program to use in place of the installed one, for tests: `XDM_YTDLP`, `XDM_GALLERYDL`.
     fileprivate var replacement: URL? {
         ProcessInfo.processInfo.environment["XDM_" + rawValue.uppercased().filter(\.isLetter)].map { URL(fileURLWithPath: $0) }
     }
@@ -49,11 +45,8 @@ public actor Toolbox {
     public static let shared = Toolbox()
 
     struct Sources: Sendable {
-        /// Python and PhantomJS are always the same, so what they must look like is known.
+        /// Python is always the same, so what it must look like is known.
         var python: URL, pythonHash: String
-        /// Its makers stopped in 2016 and their own link is dead. This copy is the one they gave to npm, and matches the checksum on phantomjs.org.
-        var phantom: URL, phantomHash: String
-        var lux = URL(string: "https://github.com/iawia002/lux/releases")!
         /// The FFmpeg project itself only publishes source code. These builds follow its releases, with current libraries.
         var ffmpeg = URL(string: "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip")!
         /// The team that signs them, as Apple knows it.
@@ -61,15 +54,13 @@ public actor Toolbox {
 
         #if os(macOS)
         private static let system = "x86_64-apple-darwin", hash = "f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0"
-        private static let phantom = ("macosx.zip", "538cf488219ab27e309eafc629e2bcee9976990fe90b1ec334f541779150f8c1")
         #else
         private static let system = "x86_64-unknown-linux-gnu", hash = "ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7"
-        private static let phantom = ("linux-x86_64.tar.bz2", "86dd9a4bf4aee45f1a84c9f61cf1947c1d6dce9b9e8d2a907105da7852460d2f")
         #endif
         private static let version = "3.13.18", date = "20261215"
         static let official = Sources(
             python: URL(string: "https://github.com/astral-sh/python-build-standalone/releases/download/\(date)/cpython-\(version)%2B\(date)-\(system)-install_only_stripped.tar.gz")!,
-            pythonHash: hash, phantom: URL(string: "https://github.com/Medium/phantomjs/releases/download/v2.1.1/phantomjs-2.1.1-\(phantom.0)")!, phantomHash: phantom.1)
+            pythonHash: hash)
     }
 
     private struct Installed: Codable {
@@ -124,7 +115,7 @@ public actor Toolbox {
     private static func program(_ package: Package, in folder: URL) -> URL {
         switch package {
         case .python: return folder.appendingPathComponent("bin/python\(series)")
-        case .lux, .ffmpeg, .phantomjs: return folder.appendingPathComponent(package.rawValue)
+        case .ffmpeg: return folder.appendingPathComponent(package.rawValue)
         default: return folder.appendingPathComponent(package.tool!.module + "/__main__.py")
         }
     }
@@ -141,8 +132,10 @@ public actor Toolbox {
             guard let folder = folder(tool.package) else { throw XDMError(.missingTool, "\(tool.name) is missing. Please try again.") }
             command = try self.command(tool, in: folder)
         }
-        // The tools find these by their names.
-        for helper in [ffmpeg, program(.phantomjs)] { if let helper { command.add(folderOf: helper) } }
+        // YouTube makes players solve puzzles in JavaScript. Without an engine yt-dlp finds hardly anything there, so it always
+        // gets one, also for what the user types. The user's own options come later and win.
+        if tool == .ytdlp, let engine = Helpers.javaScript { command.prefix += ["--no-js-runtimes", "--js-runtimes", engine] }
+        if let ffmpeg { command.add(folderOf: ffmpeg) }
         return command
     }
 
@@ -165,7 +158,6 @@ public actor Toolbox {
         """
 
     private func command(_ tool: Tool, in folder: URL) throws -> Command {
-        guard tool.package.isWrittenInPython else { return Command(Self.program(tool.package, in: folder)) }
         // gallery-dl leaves some videos to yt-dlp.
         let folders = [folder] + (tool == .gallery ? [self.folder(.ytdlp)].compactMap { $0 } : [])
         return try python(["-c", Self.launcher, folders.map(\.path).joined(separator: "\n"), tool.module, tool.rawValue])
@@ -196,7 +188,7 @@ public actor Toolbox {
 
     /// Brings everything that is in use up to date, or at least what can be.
     public func updateAll(_ channel: Tool.Channel = .stable) async {
-        for package in Package.allCases where ![.python, .phantomjs].contains(package) && FileManager.default.fileExists(atPath: record(package).path) {
+        for package in Package.allCases where package != .python && FileManager.default.fileExists(atPath: record(package).path) {
             do { try await update(package, package == .ytdlp ? channel : .stable) } catch { Log.debug("\(package.name): \(error.localizedDescription)") }
         }
     }
@@ -209,6 +201,11 @@ public actor Toolbox {
         clear(home(package))
         // Nobody else needs Python.
         if package.isWrittenInPython, !Package.allCases.contains(where: { $0.isWrittenInPython && installed($0) != nil }) { clear(home(.python)) }
+    }
+
+    /// Clears away what version 2 installed for tools that XDM no longer has.
+    public func removeRetired() {
+        for name in ["lux", "you-get", "phantomjs"] { try? FileManager.default.removeItem(at: home.appendingPathComponent(name, isDirectory: true)) }
     }
 
     /// Gives all installations up and waits until nothing is left of them.
@@ -292,15 +289,10 @@ public actor Toolbox {
     private func latest(_ package: Package, _ channel: Tool.Channel) async throws -> Release {
         switch package {
         case .python: return Release(id: sources.pythonHash, source: sources.python)
-        case .phantomjs: return Release(id: sources.phantomHash, source: sources.phantom)
-        case .lux: // …/releases/latest leads to …/releases/tag/v0.24.1
-            let tag = try await destination(sources.lux.appendingPathComponent("latest")).lastPathComponent
-            guard tag.contains(where: \.isNumber) else { throw XDMError(.missingTool, "Its current version could not be found.") }
-            return Release(id: tag, source: sources.lux.appendingPathComponent("download/\(tag)"))
         case .ffmpeg: // …/latest/…/ffmpeg.zip leads to …/1795212433_9.1/ffmpeg.zip
             let archive = try await destination(sources.ffmpeg)
             return Release(id: archive.deletingLastPathComponent().lastPathComponent, source: archive)
-        case .ytdlp, .youget, .gallery: // yt-dlp (2026.12.12)
+        case .ytdlp, .gallery: // yt-dlp (2026.12.12)
             let answer = try await pip(["index", "versions", package.rawValue] + (package == .ytdlp && channel == .nightly ? ["--pre"] : []))
             guard let version = answer.split(whereSeparator: \.isNewline).first?.split(whereSeparator: { "() ".contains($0) }).last else {
                 throw XDMError(.missingTool, "Its current version could not be found.")
@@ -328,22 +320,6 @@ public actor Toolbox {
                 + ["tcl*", "libtcl*", "tk*", "libtk*", "itcl*", "thread*"].map { lib + $0 }
                 + ["config-*", "ensurepip", "idlelib", "pydoc_data", "tkinter", "turtledemo", "turtle.py"].map { series + $0 })
             return folder.appendingPathComponent("python", isDirectory: true)
-        case .phantomjs:
-            let archive = try await download(release.source!, hash: sources.phantomHash, for: package, to: staging)
-            try await Self.unpack(archive, into: folder, without: ["*/examples", "*/ChangeLog", "*/README.md", "*/third-party.txt"])
-            guard let inner = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first else { break }
-            for (name, text) in Self.confinement { try Data(text.utf8).write(to: inner.appendingPathComponent(name)) }
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: Self.program(package, in: inner).path)
-            return inner
-        case .lux:
-            let version = release.id.drop { !$0.isNumber }
-            #if os(macOS)
-            let name = "lux_\(version)_Darwin_x86_64.tar.gz"
-            #else
-            let name = "lux_\(version)_Linux_x86_64.tar.gz"
-            #endif
-            let hash = try await hash(of: name, in: release.source!.appendingPathComponent("lux_\(version)_checksums.txt"))
-            try await Self.unpack(download(release.source!.appendingPathComponent(name), hash: hash, for: package, to: staging), into: folder)
         case .ffmpeg:
             let hash = try await hash(of: release.source!.lastPathComponent, in: release.source!.appendingPathExtension("sha256"))
             try await Self.unpack(download(release.source!, hash: hash, for: package, to: staging), into: folder)
@@ -354,7 +330,7 @@ public actor Toolbox {
                 guard check.status == 0 else { throw XDMError(.missingTool, "Its signature is not valid. \(check.errors.suffix(200))") }
             }
             #endif
-        case .ytdlp, .youget, .gallery:
+        case .ytdlp, .gallery:
             // yt-dlp's extras let it look like a browser and read YouTube's scripts.
             let name = package.rawValue + (package == .ytdlp ? "[default,curl-cffi]" : ""), whole = package == .ytdlp ? 20e6 : 2.5e6
             let progress = Locked((before: 0.0, now: 0.0))
@@ -372,30 +348,6 @@ public actor Toolbox {
         }
         return folder
     }
-
-    /// PhantomJS runs code from websites, and nobody has mended its holes for ten years. So it only gets to see what it needs:
-    /// itself, the system and the files that yt-dlp hands over in the folder for temporary files.
-    #if os(macOS)
-    private static let confinement = ["phantomjs": """
-        #!/bin/sh
-        here=$(cd "$(dirname "$0")" && pwd -P)
-        temp=$(cd "${TMPDIR:-/tmp}" && pwd -P)
-        exec /usr/bin/sandbox-exec -D HERE="$here" -D TEMP="$temp" -f "$here/confined.sb" "$here/bin/phantomjs" "$@"
-
-        """, "confined.sb": """
-        (version 1)
-        (allow default)
-        (deny file-write*)
-        (allow file-write* (subpath "/dev") (subpath (param "TEMP")))
-        (deny file-read-data (subpath "/Users") (subpath "/Volumes"))
-        (allow file-read-data (subpath (param "HERE")) (subpath (param "TEMP")))
-        (deny process-exec*)
-        (allow process-exec* (literal (string-append (param "HERE") "/bin/phantomjs")))
-
-        """]
-    #else
-    private static let confinement = ["phantomjs": "#!/bin/sh\nOPENSSL_CONF=/dev/null exec \"$(dirname \"$0\")/bin/phantomjs\" \"$@\"\n"]
-    #endif
 
     private func pip(_ arguments: [String], onLine: (@Sendable (String) throws -> Void)? = nil) async throws -> String {
         let answer = try await python(["-m", "pip", "--isolated", "--disable-pip-version-check", "--no-input", "--retries", "2", "--timeout", "20"] + arguments).run([], onLine: onLine)

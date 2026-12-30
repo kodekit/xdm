@@ -141,8 +141,6 @@ public struct Activity: Codable, Equatable, Sendable {
 
 public struct Settings: Codable, Equatable, Sendable {
     public var folder = Paths.defaultDownloads
-    /// Sort finished files into Videos, Music and so on inside the download folder.
-    public var usesCategoryFolders = false
     public var connections = 8
     public var maximumActive = 4
     /// Bytes per second for everything together; 0 is unlimited.
@@ -163,7 +161,6 @@ public struct Settings: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func read<T: Decodable>(_ key: CodingKeys, _ value: inout T) { if let v = try? c.decodeIfPresent(T.self, forKey: key) { value = v } }
         read(.folder, &folder)
-        read(.usesCategoryFolders, &usesCategoryFolders)
         read(.connections, &connections)
         read(.maximumActive, &maximumActive)
         read(.speedLimit, &speedLimit)
@@ -171,7 +168,8 @@ public struct Settings: Codable, Equatable, Sendable {
         read(.usesBrowserSession, &usesBrowserSession)
         read(.ytdlpChannel, &ytdlpChannel)
         read(.updatesTools, &updatesTools)
-        read(.options, &options)
+        // By name, because version 2 had tools that are gone.
+        for (name, line) in (try? c.decodeIfPresent([String: String].self, forKey: .options)) ?? [:] { if let tool = Tool(rawValue: name) { options[tool] = line } }
         read(.showsNotifications, &showsNotifications)
         // Up to 1.0 there was only yt-dlp.
         if let old = try? decoder.container(keyedBy: Before.self) {

@@ -1,5 +1,5 @@
-// Knows the sites that yt-dlp reads by the address of a video's page, and how to find that address when a
-// page shows many videos. Used by the page scripts and by the background script.
+// Knows the sites that yt-dlp reads by the address of a video's page and those where gallery-dl finds pictures, and how to
+// find the address of a post when a page shows many. Used by the page scripts and by the background script.
 globalThis.XDMSites = (() => {
   const within = (host, ...names) => names.some(name => host === name || host.endsWith('.' + name));
 
@@ -61,7 +61,72 @@ globalThis.XDMSites = (() => {
     return sites.find(([names]) => within(host, ...names))?.[1] ?? null;
   };
 
+  // Pictures. What the address of a single post looks like, where pages show many of them. Whatever follows does not matter.
+
+  const posts = [
+    [['instagram.com'], instagramPost],
+    [['twitter.com', 'x.com'], /(?:twitter|x)\.com\/\w+\/status\/(\d+)/],
+    [['reddit.com'], /reddit\.com\/(?:r|user)\/[^/]+\/comments\/(\w+)/],
+    [['facebook.com'], /facebook\.com\/(?:photo(?:\.php)?\/?\?(?:[^#]*&)?fbid=(\d+)|[^/?#]+\/photos\/(?:[^/?#]+\/)?(\d+))/],
+    [['bsky.app'], /bsky\.app\/profile\/[^/]+\/post\/(\w+)/],
+    [['tumblr.com'], /tumblr\.com\/(?:post|[\w-]+)\/(\d+)/],
+    [['pinterest.com'], /pinterest\.[a-z.]+\/pin\/(\d+)/],
+    [['deviantart.com'], /deviantart\.com\/[\w-]+\/art\/([\w-]+)/],
+    [['artstation.com'], /artstation\.com\/(?:artwork|projects)\/(\w+)/],
+    [['flickr.com'], /flickr\.com\/photos\/[^/]+\/(\d+)/],
+    [['pixiv.net'], /pixiv\.net\/(?:en\/)?artworks\/(\d+)/],
+    [['imgur.com'], /imgur\.com\/(?:a|gallery|t\/\w+)\/([\w-]+)/],
+    [['behance.net'], /behance\.net\/gallery\/(\d+)\/[^/?#]+/],
+    [['unsplash.com'], /unsplash\.com\/photos\/([\w-]+)/],
+    [['500px.com'], /500px\.com\/photo\/(\d+)/],
+    [['tiktok.com'], /tiktok\.com\/@[^/]*\/(?:photo|video)\/(\d+)/],
+    [['weibo.com'], /weibo\.com\/\d+\/(\w{9})/],
+    [['newgrounds.com'], /newgrounds\.com\/art\/view\/([\w-]+\/[\w-]+)/],
+    [['furaffinity.net'], /furaffinity\.net\/view\/(\d+)/],
+    [['wallhaven.cc'], /wallhaven\.cc\/w\/(\w+)/],
+    [['donmai.us', 'e621.net'], /(?:donmai\.us|e621\.net)\/posts\/(\d+)/],
+  ];
+
+  /** The name under which a site is on the list of those with pictures. */
+  function gallerySite(host) {
+    if (/(^|\.)pinterest\.[a-z.]{2,6}$/.test(host)) return 'pinterest.com'; // one for every country
+    for (let name = host; name.includes('.'); name = name.slice(name.indexOf('.') + 1)) if (XDMGalleries.has(name)) return name;
+    return null;
+  }
+
+  /** The one post around `image`. Nothing if there are several, as nobody could say which of them is meant. */
+  function postAround(image, address) {
+    let found;
+    climb(image, node => {
+      const all = new Map([...node.querySelectorAll('a[href]')].map(link => address(link.href)).filter(Boolean).map(post => [post.id, post.url]));
+      if (all.size) found = all.size === 1 ? [...all.values()][0] : null;
+      return all.size;
+    });
+    return found;
+  }
+
+  /** Where gallery-dl finds `image`: the post it belongs to, or else the page with everything on it. Null if it does not know the site. */
+  function gallery(image, here) {
+    let page;
+    try { page = new URL(here); } catch { return null; }
+    const site = /^https?:$/.test(page.protocol) && gallerySite(page.hostname);
+    if (!site) return null;
+    const pattern = posts.find(([names]) => within(site, ...names))?.[1];
+    const address = link => {
+      const match = pattern?.exec(link);
+      return match && { id: match.slice(1).findLast(Boolean), url: link.slice(0, match.index) + match[0] };
+    };
+    // A picture that is a link leads to its own post, also next to the post that the page is about.
+    const post = address(image?.closest('a[href]')?.href ?? '')?.url ?? address(here)?.url ?? (image && postAround(image, address));
+    if (post) return post;
+    // The start page is a stream of all kinds of things, and no gallery.
+    return /^\/(home\/?)?$/.test(page.pathname) && page.hostname.replace(/^www\./, '') === site ? null : here;
+  }
+
   return {
+    gallery,
+    /** Whether gallery-dl knows the site of a page. */
+    hasPhotos: address => { try { return gallerySite(new URL(address).hostname) !== null; } catch { return false; } },
     isKnown: address => rule(address) !== null,
     /** The page address of `video`, or null where the site is not known. Without a video: that of the page. */
     link: (video, here) => { const find = rule(here); return find ? find(video, here) || here : null; },

@@ -1,16 +1,24 @@
 import Foundation
 
-/// The programs that know how to read websites. Each of them knows sites the others do not.
+/// The programs that know how to read websites: one for videos and sound, one for pictures.
 public enum Tool: String, Codable, CodingKeyRepresentable, CaseIterable, Sendable {
-    case ytdlp = "yt-dlp", lux, youget = "you-get", gallery = "gallery-dl"
+    case ytdlp = "yt-dlp", gallery = "gallery-dl"
 
-    public var name: String { self == .lux ? "Lux" : rawValue }
+    /// Version 2 had two more tools. What they had begun goes to yt-dlp, so that a list with such downloads can still be read.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer(), name = try container.decode(String.self)
+        guard let tool = Tool(rawValue: name) ?? (Self.retired.contains(name) ? .ytdlp : nil) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown tool: \(name)")
+        }
+        self = tool
+    }
+    private static let retired: Set = ["lux", "you-get"]
+
+    public var name: String { rawValue }
 
     public var summary: String {
         switch self {
         case .ytdlp: return "Videos and sound from more than a thousand sites"
-        case .lux: return "Videos, mostly from Asian sites"
-        case .youget: return "Videos, sound and pictures, mostly from Asian sites"
         case .gallery: return "Pictures and whole galleries"
         }
     }
@@ -18,8 +26,6 @@ public enum Tool: String, Codable, CodingKeyRepresentable, CaseIterable, Sendabl
     public var home: URL {
         switch self {
         case .ytdlp: return URL(string: "https://github.com/yt-dlp/yt-dlp")!
-        case .lux: return URL(string: "https://github.com/iawia002/lux")!
-        case .youget: return URL(string: "https://github.com/soimort/you-get")!
         case .gallery: return URL(string: "https://codeberg.org/mikf/gallery-dl")!
         }
     }
@@ -56,8 +62,12 @@ public struct Command: Sendable {
     public static func split(_ line: String) -> [String] {
         var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
         for ch in line {
-            if escaped { word.append(ch); escaped = false; continue }
-            if ch == "\\", quote != "'" { escaped = true; started = true; continue }
+            if escaped { // a line that goes on in the next one
+                if !ch.isNewline { word.append(ch); started = true }
+                escaped = false
+                continue
+            }
+            if ch == "\\", quote != "'" { escaped = true; continue }
             if let q = quote { if ch == q { quote = nil } else { word.append(ch) }; continue }
             if ch == "\"" || ch == "'" { quote = ch; started = true; continue }
             if ch.isWhitespace {

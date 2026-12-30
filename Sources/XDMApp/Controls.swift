@@ -72,8 +72,6 @@ extension Tool {
     var sample: String {
         switch self {
         case .ytdlp: return "--write-subs --embed-thumbnail"
-        case .lux: return "--caption --episode-title-only"
-        case .youget: return "--no-caption"
         case .gallery: return "--range 1-20 --write-metadata"
         }
     }

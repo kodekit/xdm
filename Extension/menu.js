@@ -1,5 +1,5 @@
-// The list of qualities, shown below the button on a video and in the toolbar popup. Every tool has a page of its own,
-// because each of them finds different things.
+// The list of what can be downloaded, shown below the button on a video or a photo and in the toolbar popup. If a page has
+// more than one kind of thing, each has a tab.
 // Everything is built from elements and text: page rules against inserted markup do not matter, and titles
 // cannot turn into code.
 globalThis.XDMMenu = (() => {
@@ -38,19 +38,20 @@ globalThis.XDMMenu = (() => {
     return element;
   }
 
-  const TOOLS = [['yt-dlp', 'yt-dlp'], ['lux', 'Lux'], ['you-get', 'you-get'], ['gallery-dl', 'gallery-dl']];
+  const PHOTOS = 'gallery-dl';
   /** What can be chosen before the list is there. */
   const QUICK = {
-    'yt-dlp': [[{ label: 'Best quality' }, 'video'], [{ label: 'Audio', detail: 'MP3' }, 'mp3']], lux: [[{ label: 'Best quality' }, 'video']],
-    'you-get': [[{ label: 'Best quality' }, 'video']], 'gallery-dl': [[{ label: 'All files' }, 'all']],
+    'yt-dlp': [[{ label: 'Best quality' }, 'video'], [{ label: 'Audio', detail: 'MP3' }, 'mp3']],
+    [PHOTOS]: [[{ label: 'All files' }, 'all']],
   };
 
   /** What one of the tools has found, or without one what the page itself has loaded. */
   class View {
-    constructor(query, tool, { onAdded, onResize }) {
+    constructor({ gallery, ...query }, tool, { onAdded, onResize }, hasOthers = false) {
+      if (tool === PHOTOS) query.link = gallery;
       this.element = make('div', 'view');
       this.element.setAttribute('role', 'menu');
-      Object.assign(this, { query, tool, onAdded, onResize, quick: query.link ? QUICK[tool] ?? [] : [] });
+      Object.assign(this, { query, tool, onAdded, onResize, hasOthers, quick: query.link ? QUICK[tool] ?? [] : [] });
       this.look();
     }
 
@@ -70,7 +71,7 @@ globalThis.XDMMenu = (() => {
       this.isDone = false;
       this.asked = performance.now();
       this.port.postMessage({ type: 'look', ...this.query, tool: this.tool });
-      this.status = make('span', '', 'Looking for qualities…');
+      this.status = make('span', '', this.tool === PHOTOS ? 'Looking for photos…' : 'Looking for qualities…');
       const waiting = make('div', 'note', make('span', 'spin'), this.status);
       waiting.setAttribute('role', 'status');
       this.show(waiting, ...this.quick.length ? [make('div', 'line'), ...this.quick.map(([row, pick]) => this.row(row, pick))] : []);
@@ -150,8 +151,8 @@ globalThis.XDMMenu = (() => {
       note.setAttribute('role', 'alert');
       if (button) { button.disabled = false; button.lastChild.textContent = ''; button.after(note); return this.onResize(); }
       if (kind === 'none') note.classList.remove('error');
-      const hasOthers = !['missing', 'unavailable', 'drm'].includes(kind);
-      this.show(note, this.action('Try again', () => this.look()), ...hasOthers ? [make('div', 'note', 'Another tool above may find something.')] : []);
+      const hasOthers = this.hasOthers && !['missing', 'unavailable', 'drm'].includes(kind);
+      this.show(note, this.action('Try again', () => this.look()), ...hasOthers ? [make('div', 'note', 'Another tab above may find something.')] : []);
     }
   }
 
@@ -163,10 +164,11 @@ globalThis.XDMMenu = (() => {
       root.adoptedStyleSheets = [sheet];
     }
 
-    /** `query` says which video is meant; see `look` in background.js. */
+    /** `query` says which video is meant; see `look` in background.js. `gallery` is the address for photos, and `isPhoto` means nothing else is wanted. */
     constructor(query, { onAdded = () => {}, onResize = () => {} } = {}) {
       Object.assign(this, { query, events: { onAdded, onResize }, views: new Map() });
-      this.tabs = [...query.link ? [] : [[null, 'This page']], ...TOOLS].map(([tool, name]) => {
+      const videos = [...query.link ? [] : [[null, 'This page']], ['yt-dlp', 'yt-dlp']], photos = query.gallery ? [[PHOTOS, 'Photos']] : [];
+      this.tabs = [...query.isPhoto ? [] : videos, ...photos].map(([tool, name]) => {
         const button = make('button', 'tab', name);
         button.type = 'button';
         button.setAttribute('role', 'tab');
@@ -175,15 +177,15 @@ globalThis.XDMMenu = (() => {
       });
       const strip = make('div', 'tabs', ...this.tabs.map(t => t.button));
       strip.setAttribute('role', 'tablist');
-      this.element = make('div', 'menu', strip);
-      this.select(this.tabs[0].tool);
+      this.element = make('div', 'menu', ...this.tabs.length > 1 ? [strip] : []);
+      this.select(query.gallery && !query.hasVideo ? PHOTOS : this.tabs[0].tool);
     }
 
-    /** Every tool is asked once, when its page is opened for the first time. */
+    /** Each tab asks once, when it is opened for the first time. */
     select(tool) {
       for (const t of this.tabs) t.button.setAttribute('aria-selected', t.tool === tool);
       this.view?.element.remove();
-      if (!this.views.has(tool)) this.views.set(tool, new View(this.query, tool, this.events));
+      if (!this.views.has(tool)) this.views.set(tool, new View(this.query, tool, this.events, this.tabs.length > 1));
       this.view = this.views.get(tool);
       this.element.append(this.view.element);
       this.events.onResize();

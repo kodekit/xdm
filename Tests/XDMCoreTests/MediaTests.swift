@@ -153,6 +153,7 @@ final class ToolTests: XCTestCase {
     func testSplitsOptionsLikeAShell() {
         XCTAssertEqual(Command.split(#"--write-subs  --sub-langs "en.*,de" -o 'a b' c\ d "" "#), ["--write-subs", "--sub-langs", "en.*,de", "-o", "a b", "c d", ""])
         XCTAssertEqual(Command.split(""), [])
+        XCTAssertEqual(Command.split("-f mp4 \\\n  -o x \\\n"), ["-f", "mp4", "-o", "x"], "copied from a page, over several lines")
     }
 
     func testExplainsErrors() {

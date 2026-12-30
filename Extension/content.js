@@ -1,19 +1,22 @@
-// Puts a download button on videos while the pointer is over them, and for a moment when one starts to play.
+// Puts a download button on videos while the pointer is over them, and for a moment when one starts to play. On the sites
+// that gallery-dl knows, photos get one as well.
 (() => {
   const MARGIN = 10, WIDTH = 330;
   const { make } = XDMMenu;
-  const defaults = { button: true, excluded: [], ahead: true };
+  const defaults = { button: true, photos: true, excluded: [], ahead: true };
   let settings = { ...defaults };
+  /** What the button belongs to: a video or a photo. */
   let ui = null, video = null, menu = null, hideTimer = 0, follow = 0, lastMove = 0;
 
   // An embedded player follows the choice made for the page around it.
   const site = new URL(([...location.ancestorOrigins].at(-1) ?? location.origin).replace(/^null$/, 'https://unknown')).hostname;
-  const isOff = () => !settings.button || settings.excluded.includes(site) || !chrome.runtime?.id;
+  const isPhoto = target => target instanceof HTMLImageElement;
+  const isOff = target => !settings[isPhoto(target) ? 'photos' : 'button'] || settings.excluded.includes(site) || !chrome.runtime?.id;
   chrome.storage.local.get(defaults).then(stored => { settings = stored; });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     for (const key in defaults) if (changes[key]) settings[key] = changes[key].newValue ?? defaults[key];
-    if (isOff()) hide();
+    if (isOff(video)) hide();
   });
 
   // Playlists the script in the page came across
@@ -37,7 +40,7 @@
       document.addEventListener('xdm-playlist-answer', answered);
       document.dispatchEvent(new CustomEvent('xdm-playlist-text', { detail: message.url }));
     }
-    if (message.type === 'video') reply(describe(mainVideo()));
+    if (message.type === 'video') reply({ ...describe(mainVideo()), gallery: XDMSites.gallery(null, location.href) });
   });
 
   // Finding videos
@@ -55,6 +58,13 @@
     return hit.sort((a, b) => a.paused - b.paused || area(a) - area(b))[0] ?? null;
   }
 
+  /** Pictures often lie below something that catches clicks. */
+  function photoAt(x, y) {
+    if (!settings.photos || !XDMSites.hasPhotos(location.href)) return null;
+    const photo = document.elementsFromPoint(x, y).find(e => isPhoto(e) && isLarge(e.getBoundingClientRect()));
+    return photo && XDMSites.gallery(photo, location.href) ? photo : null;
+  }
+
   const mainVideo = () => [...document.querySelectorAll('video')].filter(isMedia).sort((a, b) => a.paused - b.paused || area(b) - area(a))[0] ?? null;
 
   /** Players write the quality of a file into one of several attributes, since there is no official one. */
@@ -68,6 +78,7 @@
   }
 
   function describe(v) {
+    if (isPhoto(v)) return { isPhoto: true, gallery: XDMSites.gallery(v, location.href) };
     const link = XDMSites.link(v, location.href);
     if (!v) return { link: null, hasVideo: false, addresses: [] };
     const height = Math.min(v.videoWidth, v.videoHeight) || null, addresses = new Map([[v.currentSrc, height]]);
@@ -110,16 +121,18 @@
     return { host, root, pill, label, panel };
   }
 
+  const nameOf = target => isPhoto(target) ? 'Photos' : 'Download';
+
   /** Page rules must not reach the button, which takes `all: initial`, and that only gives way to the same rank. */
   const style = (name, value) => ui.host.style.setProperty(name, value, 'important');
 
   function show(target, duration) {
-    if (menu || isOff() || document.fullscreenElement) return;
+    if (menu || isOff(target) || document.fullscreenElement) return;
     ui ??= build();
     if (!ui.host.isConnected) document.documentElement.append(ui.host);
     const address = target.currentSrc;
     if (video !== target || address !== prepared.address) {
-      ui.label.textContent = 'Download';
+      ui.label.textContent = nameOf(target);
       clearTimeout(prepared.timer);
       prepared = { address, timer: setTimeout(prepare, 400) };
     }
@@ -135,7 +148,8 @@
   let prepared = {};
   function prepare(isClose = false) {
     const target = video, { address } = prepared;
-    if (!target || !settings.ahead || document.hidden || !chrome.runtime?.id) return;
+    // Sites with photos soon refuse to answer if they are asked too often, so for those only a click counts.
+    if (!target || isPhoto(target) || !settings.ahead || document.hidden || !chrome.runtime?.id) return;
     const query = describe(target);
     if (query.isProtected) return;
     chrome.runtime.sendMessage({ type: 'ahead', ...query, isClose }).then(best => {
@@ -172,7 +186,7 @@
 
   function openMenu() {
     const query = describe(video);
-    ui.label.textContent = 'Download'; // the list says it better, and other tools may find more
+    ui.label.textContent = nameOf(video); // the list says it better
     ui.pill.setAttribute('aria-expanded', 'true');
     if (query.isProtected) {
       menu = { element: make('div', 'menu', make('div', 'note', 'This video is protected (DRM) and cannot be downloaded.')), close() {} };
@@ -200,7 +214,7 @@
     if (event.timeStamp - lastMove < 120) return;
     lastMove = event.timeStamp;
     if (event.composedPath().includes(ui?.host)) return;
-    const found = videoAt(event.clientX, event.clientY, event.composedPath());
+    const found = videoAt(event.clientX, event.clientY, event.composedPath()) ?? photoAt(event.clientX, event.clientY);
     if (found) show(found); else if (video) hideSoon();
   }, { capture: true, passive: true });
 

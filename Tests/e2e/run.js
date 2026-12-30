@@ -84,18 +84,21 @@ const server = http.createServer((req, res) => {
 
 // What yt-dlp would say about a page of a video site
 
-/** The other tools: Lux knows an address in two sizes, gallery-dl two pictures, and you-get nothing at all. */
-function fakeOthers() {
-  const write = (name, body) => { const file = path.join(work, name); fs.writeFileSync(file, `#!/bin/sh\necho "${name} $*" >> '${work}/others'\n${body}\n`, { mode: 0o755 }); return file; };
-  const stream = (quality, size) => `{"quality":"${quality}","parts":[{"url":"${base}/media/clip.mp4","size":${size},"ext":"mp4"}],"size":${size},"ext":"mp4"}`;
-  return {
-    XDM_LUX: write('lux', `echo '[{"site":"X x.com","title":"Lux title","type":"video","streams":{"a":${stream('720P', 7_000_000)},"b":${stream('360P', 3_000_000)}}}]'`),
-    XDM_YOUGET: write('you-get', "echo 'you-get: [error] oops, something went wrong.' >&2; exit 1"),
-    XDM_GALLERYDL: write('gallery-dl', `
-      case "$*" in *--resolve-json*) echo '[2, {"title": "Pictures"}]'; for n in 1 2; do echo '[3, "${base}/media/clip.mp4", {"filename": "one '$n'", "extension": "mp4", "filesize": 5000}]'; done;; esac`),
-  };
+/** gallery-dl finds the same two files everywhere. */
+function fakeGallery() {
+  const file = path.join(work, 'gallery-dl');
+  fs.writeFileSync(file, `#!/bin/sh
+for a in "$@"; do last="$a"; done
+echo "$last" >> '${work}/galleries'
+case "$*" in
+*--resolve-json*) echo '[2, {"title": "Pictures"}]'; for n in 1 2; do echo '[3, "${base}/media/clip.mp4", {"filename": "one '$n'", "extension": "mp4", "filesize": 5000}]'; done;;
+*) while [ "$1" != -d ]; do shift; done; for n in 1 2; do echo x > "$2/$n.jpg"; echo "$2/$n.jpg"; done;;
+esac
+`, { mode: 0o755 });
+  return file;
 }
-const others = () => fs.existsSync(path.join(work, 'others')) ? fs.readFileSync(path.join(work, 'others'), 'utf8').trim().split('\n') : [];
+const galleries = () => fs.existsSync(path.join(work, 'galleries')) ? fs.readFileSync(path.join(work, 'galleries'), 'utf8').trim().split('\n') : [];
+const photo = (width = 640, height = 400) => `<img alt="" width="${width}" height="${height}" style="display:block" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40'%3E%3Crect width='64' height='40' fill='teal'/%3E%3C/svg%3E">`;
 
 function fakeYTDLP() {
   const file = path.join(work, 'yt-dlp');
@@ -260,30 +263,47 @@ const tests = {
     await find(p, 'row', 'no sound');
     await shot(p, 'menu-everything');
   },
-  async 'every tool shows what it offers'(open) {
-    const p = await open('https://www.youtube.com/watch?v=TOOLSvideo1', video(`src="${base}/media/clip.mp4"`));
+  async 'photos of a post'(open) {
+    // As on Instagram: something that catches clicks lies above the picture, and the link is somewhere else in the post.
+    const post = (n, id) => `<article id="p${n}"><header><a href="/someone/">someone</a></header><div style="position:relative;width:640px">${photo()}<div style="position:absolute;inset:0"></div></div>
+      <a href="/someone/p/${id}/liked_by/">likes</a><a href="/p/${id}/"><time>1h</time></a></article>`;
+    const p = await open('https://www.instagram.com/', post(1, 'AAAAfirst') + post(2, 'BBBBsecond'));
+    await openMenu(p, '#p2 img');
+    await find(p, 'pill', 'Photos');
+    await find(p, 'row', 'All 2 files');
+    await shot(p, 'menu-photos');
+    assert.deepEqual(galleries().filter(l => l.includes('BBBB')), ['https://www.instagram.com/p/BBBBsecond'], 'asked once, and only after the click');
+    assert.ok(!(await inspect(p)).some(e => e.class === 'tab'), 'there is nothing else to choose');
+    await click(p, await find(p, 'row', 'one 2'));
+    await find(p, 'row', 'Added to XDM');
+    assert.deepEqual(fs.readFileSync(await arrived('one 2.mp4')), fs.readFileSync(path.join(media, 'clip.mp4')));
+    await until('the menu closes', async () => !(await inspect(p)).some(e => e.class === 'panel'));
+    await openMenu(p, '#p1 img');
+    await click(p, await find(p, 'row', 'All 2 files'));
+    assert.deepEqual(fs.readdirSync(await arrived('Pictures')).sort(), ['1.jpg', '2.jpg']);
+    assert.equal(galleries().at(-1), 'https://www.instagram.com/p/AAAAfirst');
+  },
+  async 'photos only where they can be had'(open) {
+    const hasButton = async p => {
+      const box = await p.locator('img').boundingBox();
+      await p.mouse.move(box.x + 20, box.y + 20);
+      await p.mouse.move(box.x + 60, box.y + 60, { steps: 4 });
+      await sleep(300);
+      return (await inspect(p)).some(e => e.class === 'pill');
+    };
+    assert.ok(await hasButton(await open('https://danbooru.donmai.us/posts?tags=bonocho', photo())));
+    assert.ok(!await hasButton(await open('https://danbooru.donmai.us/posts?tags=bonocho', photo(150, 150))), 'small pictures are left alone');
+    assert.ok(!await hasButton(await open('https://shop.example/', photo())), 'gallery-dl does not know this site');
+    await background.evaluate(() => chrome.storage.local.set({ photos: false }));
+    try { assert.ok(!await hasButton(await open('https://danbooru.donmai.us/posts?tags=bonocho', photo())), 'switched off'); }
+    finally { await background.evaluate(() => chrome.storage.local.set({ photos: true })); }
+  },
+  async 'videos have yt-dlp and nothing else'(open) {
+    const p = await open('https://www.instagram.com/reel/Cvideo/', video(`src="${base}/media/clip.mp4"`)), before = galleries().length;
     await openMenu(p);
     await find(p, 'row', '1080p60');
-    const before = others().length;
-    await click(p, await find(p, 'tab', 'Lux'));
-    await find(p, 'row', '720p');
-    assert.match(others().at(-1), /^lux -j https:\/\/www.youtube.com\/watch\?v=TOOLSvideo1$/);
-    assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]).slice(0, 2), ['720p', '360p']);
-    await shot(p, 'menu-lux');
-    await click(p, await find(p, 'tab', 'gallery-dl'));
-    await find(p, 'row', 'All 2 files');
-    await find(p, 'row', 'one 2');
-    await click(p, await find(p, 'tab', 'you-get'));
-    await find(p, 'error');
-    await find(p, 'note', 'Another tool above');
-    await click(p, await find(p, 'tab', 'yt-dlp'));
-    await find(p, 'row', '1080p60');
-    assert.equal(lookedUp().filter(l => l.includes('TOOLSvideo1')).length, 1, 'nothing is asked twice');
-    assert.equal(others().length, before + 3);
-    await click(p, await find(p, 'tab', 'Lux'));
-    await click(p, await find(p, 'row', '360p'));
-    await find(p, 'row', 'Added to XDM');
-    assert.deepEqual(fs.readFileSync(await arrived('Lux title.mp4')), fs.readFileSync(path.join(media, 'clip.mp4')));
+    assert.ok(!(await inspect(p)).some(e => e.class === 'tab'));
+    assert.equal(galleries().length, before);
   },
   async 'qualities are there before the click'(open) {
     await background.evaluate(() => chrome.storage.local.set({ ahead: true }));
@@ -388,16 +408,16 @@ const tests = {
       const port = name => ({ addListener: f => { listeners[name] = f; } });
       chrome.runtime.connectNative = () => ({ onMessage: port('message'), onDisconnect: port('end'), postMessage: m => sent.push(m), disconnect() {} });
       const answer = ask('look', { url: 'x' }, 500, p => heard.push(p.fraction)), { id } = sent[0];
-      for (const fraction of [0.1, 0.5, 0.9]) { await new Promise(r => setTimeout(r, 300)); listeners.message({ id, ok: true, progress: { name: 'Lux', fraction } }); }
+      for (const fraction of [0.1, 0.5, 0.9]) { await new Promise(r => setTimeout(r, 300)); listeners.message({ id, ok: true, progress: { name: 'gallery-dl', fraction } }); }
       await new Promise(r => setTimeout(r, 300));
       listeners.message({ id, ok: true, media: 'done' });
       const { media } = await answer, late = await ask('look', {}, 50).catch(error => error.kind);
       const menu = new XDMMenu({ link: 'https://www.youtube.com/watch?v=x' });
-      menu.view.receive({ type: 'progress', name: 'Lux', fraction: 0.456 });
+      menu.view.receive({ type: 'progress', name: 'gallery-dl', fraction: 0.456 });
       const text = menu.element.querySelector('.note').textContent;
       menu.close();
       return [heard, media, late, sent[0].progress, sent[1].progress, text];
-    }), [[0.1, 0.5, 0.9], 'done', 'timeout', true, undefined, 'Installing Lux… 45 %']);
+    }), [[0.1, 0.5, 0.9], 'done', 'timeout', true, undefined, 'Installing gallery-dl… 45 %']);
   },
   async 'click in the moment the list arrives'() {
     const p = await context.newPage();
@@ -459,6 +479,39 @@ const tests = {
       assert.equal(got, expected, here);
     }
   },
+  async 'addresses of photos on many sites'(open) {
+    const own = href => `<a href="${href}">PHOTO</a><a href="/p/other/">other</a>`, near = href => `<div><a href="/someone">x</a><div>PHOTO</div><a href="${href}">1h</a></div>`;
+    const cases = [ // what comes out was checked against gallery-dl's own patterns
+      ['https://www.instagram.com/someone/', own('/someone/p/Cabc/'), 'https://www.instagram.com/someone/p/Cabc'],
+      ['https://www.instagram.com/someone/', '<header>PHOTO</header><a href="/p/A1/">a</a><a href="/p/B2/">b</a>', 'https://www.instagram.com/someone/'],
+      ['https://www.instagram.com/p/Cabc/?img_index=2', 'PHOTO', 'https://www.instagram.com/p/Cabc'],
+      ['https://www.instagram.com/p/Cabc/', own('/p/Cnext/'), 'https://www.instagram.com/p/Cnext'],
+      ['https://www.instagram.com/', 'PHOTO', null],
+      ['https://x.com/home', own('/a/status/42/photo/1'), 'https://x.com/a/status/42'],
+      ['https://x.com/a/media', 'PHOTO', 'https://x.com/a/media'],
+      ['https://www.reddit.com/', near('/r/a/comments/b1/title/'), 'https://www.reddit.com/r/a/comments/b1'],
+      ['https://www.facebook.com/someone', own('/photo/?fbid=12&set=a.3'), 'https://www.facebook.com/photo/?fbid=12'],
+      ['https://www.facebook.com/photo/?set=a.3&fbid=12', 'PHOTO', 'https://www.facebook.com/photo/?set=a.3&fbid=12'],
+      ['https://de.pinterest.com/', own('/pin/77/'), 'https://de.pinterest.com/pin/77'],
+      ['https://www.pinterest.co.uk/pin/77/', 'PHOTO', 'https://www.pinterest.co.uk/pin/77'],
+      ['https://bsky.app/', near('/profile/a.b/post/3kx'), 'https://bsky.app/profile/a.b/post/3kx'],
+      ['https://someone.tumblr.com/', 'PHOTO', 'https://someone.tumblr.com/'],
+      ['https://www.deviantart.com/', own('/a/art/Title-123'), 'https://www.deviantart.com/a/art/Title-123'],
+      ['https://www.behance.net/gallery/9/a-title?x=1', 'PHOTO', 'https://www.behance.net/gallery/9/a-title'],
+      ['https://gelbooru.com/index.php?page=post&s=view&id=3', 'PHOTO', 'https://gelbooru.com/index.php?page=post&s=view&id=3'],
+      ['https://notinstagram.com/p/Cabc/', 'PHOTO', null],
+      ['https://example.com/', 'PHOTO', null],
+    ];
+    const p = await open('/nothing');
+    for (const name of ['galleries', 'sites']) await p.addScriptTag({ path: path.join(root, `Extension/${name}.js`) });
+    for (const [here, html, expected] of cases) {
+      assert.equal(await p.evaluate(({ here, html }) => {
+        document.head.replaceChildren(Object.assign(document.createElement('base'), { href: here }));
+        document.body.innerHTML = html.replace('PHOTO', '<img>');
+        return XDMSites.gallery(document.querySelector('img'), here);
+      }, { here, html }), expected, here);
+    }
+  },
   async 'pages do not notice the extension'(open) {
     const p = await open('/hls');
     assert.deepEqual(await p.evaluate(() => [Response.prototype.text, Response.prototype.arrayBuffer, XMLHttpRequest.prototype.open, URL.createObjectURL]
@@ -489,6 +542,19 @@ const tests = {
       assert.equal(fs.statSync(file).size, link === '#once' ? big.length : 5000);
       assert.ok(!fs.existsSync(path.join(downloads, name)));
     }
+  },
+  async 'toolbar popup on a page with photos'(open) {
+    await open('https://www.instagram.com/someone/', photo());
+    const id = await background.evaluate(async () => (await chrome.tabs.query({ url: 'https://www.instagram.com/*' }))[0].id);
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 350, height: 560 });
+    await popup.addInitScript(async id => { const { get } = chrome.tabs; chrome.tabs.query = async () => [await get(id)]; }, id);
+    await popup.goto(`chrome-extension://${ID}/popup.html`);
+    await popup.getByRole('menuitem', { name: 'All 2 files' }).waitFor({ timeout: 8000 }).catch(async () => assert.fail(await popup.locator('body').innerText()));
+    assert.equal(galleries().at(-1), 'https://www.instagram.com/someone/');
+    assert.deepEqual(await popup.getByRole('tab').allInnerTexts(), ['This page', 'yt-dlp', 'Photos']);
+    await shot(popup, 'popup-photos');
+    await popup.close();
   },
   async 'toolbar popup'(open) {
     const p = await open('/hls');
@@ -532,7 +598,7 @@ const background = { evaluate: async (...all) => (await browser.background()).ev
   base = `http://127.0.0.1:${server.address().port}`;
   for (const folder of [home, downloads]) fs.mkdirSync(folder, { recursive: true });
   if (shots) fs.mkdirSync(shots, { recursive: true });
-  const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), ...fakeOthers(), XDM_FFMPEG: ffmpeg };
+  const env = { ...process.env, XDM_HOME: home, XDM_YTDLP: fakeYTDLP(), XDM_GALLERYDL: fakeGallery(), XDM_FFMPEG: ffmpeg };
   const app = await startApp({ bin, env, folder: downloads });
   browser = await launch({ profile, bin, env });
   context = browser.context;

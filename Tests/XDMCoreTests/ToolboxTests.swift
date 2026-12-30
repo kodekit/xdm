@@ -36,9 +36,8 @@ final class FakeSources {
               fi ;;
             esac
             """, "python/lib/python3.13/os.py": "", "python/lib/python3.13/idlelib/idle.py": "", "python/include/python3.13/Python.h": "", "python/lib/libtcl9.0.dylib": ""], in: scratch)
-        sources = Toolbox.Sources(python: server.url("/python.tar.gz"), pythonHash: try Crypto.sha256(ofFile: python), phantom: server.url("/phantomjs-2.1.1.tar.gz"), phantomHash: "")
+        sources = Toolbox.Sources(python: server.url("/python.tar.gz"), pythonHash: try Crypto.sha256(ofFile: python))
         server.file("/python.tar.gz", try Data(contentsOf: python))
-        sources.lux = server.url("/lux/releases")
         sources.ffmpeg = server.url("/ffmpeg/latest/ffmpeg.zip")
         sources.ffmpegTeam = nil
     }
@@ -50,43 +49,15 @@ final class FakeSources {
     var pip: [String] { read("pip") }
     var runs: [String] { read("runs") }
 
-    func publishLux(_ version: String, hash: String? = nil) async throws {
-        #if os(macOS)
-        let name = "lux_\(version)_Darwin_x86_64.tar.gz"
-        #else
-        let name = "lux_\(version)_Linux_x86_64.tar.gz"
-        #endif
-        let archive = try await Self.pack(["lux": "#!/bin/sh\necho 'lux: version \(version), A fast and simple video downloader.'\n", "README.md": "x"], in: scratch)
-        let sum = try hash ?? Crypto.sha256(ofFile: archive), tag = "/lux/releases/tag/v\(version)", files = "/lux/releases/download/v\(version)/"
-        server.route("/lux/releases/latest") { $1.send(302, ["Location": tag]) }
-        server.route(tag) { $1.send(200, "text/html", "<html>") }
-        server.file(files + name, try Data(contentsOf: archive))
-        server.route(files + "lux_\(version)_checksums.txt") { $1.send(200, "text/plain", "\(String(repeating: "0", count: 64))  other.tar.gz\n\(sum)  \(name)\n") }
-    }
-
-    func publishFFmpeg(_ version: String) async throws {
+    func publishFFmpeg(_ version: String, hash: String? = nil) async throws {
         let folder = scratch["ffmpeg-\(version)"], zip = scratch["ffmpeg-\(version).zip"]
         try Self.write("#!/bin/sh\necho 'ffmpeg version \(version)-https://example.com Copyright (c) 2000-2026 the FFmpeg developers'\n", to: folder.appendingPathComponent("ffmpeg"))
         let made = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/zip"), ["-qj", zip.path, folder.appendingPathComponent("ffmpeg").path])
         XCTAssertEqual(made.status, 0, made.errors)
-        let path = "/ffmpeg/17_\(version)/ffmpeg.zip", sum = try Crypto.sha256(ofFile: zip)
+        let path = "/ffmpeg/17_\(version)/ffmpeg.zip", sum = try hash ?? Crypto.sha256(ofFile: zip)
         server.route("/ffmpeg/latest/ffmpeg.zip") { $1.send(307, ["Location": path]) }
         server.file(path, try Data(contentsOf: zip))
         server.route(path + ".sha256") { $1.send(200, "text/plain", sum + "  ffmpeg.zip\n") }
-    }
-
-    /// A program with this C code takes the place of PhantomJS. A script could not run where PhantomJS does.
-    func publishPhantom(_ code: String) async throws {
-        let source = scratch["phantom.c"], folder = scratch["phantomjs-2.1.1"]
-        try Data(code.utf8).write(to: source)
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("bin"), withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: folder.appendingPathComponent("examples"), withIntermediateDirectories: true)
-        let built = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/cc"), ["-o", folder.appendingPathComponent("bin/phantomjs").path, source.path])
-        XCTAssertEqual(built.status, 0, built.errors)
-        let archive = scratch["phantom.tar.gz"]
-        _ = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/tar"), ["-czf", archive.path, "-C", scratch.url.path, "phantomjs-2.1.1"])
-        sources.phantomHash = try Crypto.sha256(ofFile: archive)
-        server.file("/phantomjs-2.1.1.tar.gz", try Data(contentsOf: archive))
     }
 
     private static func write(_ text: String, to file: URL) throws {
@@ -174,29 +145,28 @@ final class ToolboxTests: XCTestCase {
     }
 
     func testSaysWhatIsWrong() async throws {
-        let toolbox = fake.toolbox, missing = await problem { try await toolbox.install(.youget) }
-        XCTAssertEqual(missing?.message, "you-get could not be installed. pypi.org could not provide it: No matching distribution found for you-get")
-        let unreachable = await problem { try await toolbox.install(.lux) }
-        XCTAssertTrue(unreachable!.message.hasPrefix("Lux could not be installed."), unreachable!.message)
+        let toolbox = fake.toolbox, missing = await problem { try await toolbox.install(.gallery) }
+        XCTAssertEqual(missing?.message, "gallery-dl could not be installed. pypi.org could not provide it: No matching distribution found for gallery-dl")
+        let unreachable = await problem { try await toolbox.install(.ffmpeg) }
+        XCTAssertTrue(unreachable!.message.hasPrefix("FFmpeg could not be installed."), unreachable!.message)
     }
 
     /// An archive that does not match its checksum must never replace a working version.
     func testTamperedReleases() async throws {
         let toolbox = fake.toolbox
-        try await fake.publishLux("0.1.0")
-        let command = try await toolbox.command(for: .lux), answer = try await command.run(["-v"])
-        XCTAssertTrue(answer.text.contains("version 0.1.0"))
-        XCTAssertEqual(toolbox.version(of: .lux), "0.1.0")
+        try await fake.publishFFmpeg("9.1")
+        try await toolbox.install(.ffmpeg)
+        XCTAssertEqual(toolbox.version(of: .ffmpeg), "9.1")
         XCTAssertNil(toolbox.version(of: .python), "not needed for this one")
         for hash in [String(repeating: "a", count: 64), "<html>"] {
-            try await fake.publishLux("0.2.0", hash: hash)
-            let refused = await problem { try await toolbox.update(.lux, force: true) }
+            try await fake.publishFFmpeg("9.2", hash: hash)
+            let refused = await problem { try await toolbox.update(.ffmpeg, force: true) }
             XCTAssertEqual(refused?.kind, .missingTool)
-            XCTAssertEqual(toolbox.version(of: .lux), "0.1.0")
+            XCTAssertEqual(toolbox.version(of: .ffmpeg), "9.1")
         }
-        try await fake.publishLux("0.2.0")
-        try await toolbox.update(.lux, force: true)
-        XCTAssertEqual(toolbox.version(of: .lux), "0.2.0")
+        try await fake.publishFFmpeg("9.2")
+        try await toolbox.update(.ffmpeg, force: true)
+        XCTAssertEqual(toolbox.version(of: .ffmpeg), "9.2")
 
         fake.server.file("/python.tar.gz", sampleData(5000))
         try fake.publish("yt-dlp", "1.0")
@@ -212,48 +182,15 @@ final class ToolboxTests: XCTestCase {
         XCTAssertEqual(toolbox.version(of: .ffmpeg), "9.1")
         XCTAssertEqual(toolbox.ffmpeg, program)
         // From now on the tools use it.
-        try await fake.publishLux("0.1.0")
-        let path = try await toolbox.command(for: .lux).environment["PATH"]!
+        try fake.publish("gallery-dl", "1.5")
+        let path = try await toolbox.command(for: .gallery).environment["PATH"]!
         XCTAssertTrue(path.hasPrefix(program.deletingLastPathComponent().path + ":"), path)
     }
 
-    /// Fetched the first time a page needs it, and kept from the user's files.
-    func testPhantomJS() async throws {
-        try await fake.publishPhantom(#"""
-            #include <stdio.h>
-            #include <string.h>
-            int main(int c, char **v) {
-                if (c == 2) return puts("2.1.1"), 0;
-                FILE *f = fopen(v[2], v[1][0] == 'w' ? "w" : "r");
-                puts(f && (v[1][0] == 'w' || fgetc(f) != EOF) ? "allowed" : "refused");
-                return 0;
-            }
-            """#)
-        try fake.publish("yt-dlp", "1.0")
-        let toolbox = fake.toolbox
-        try await toolbox.install(.ytdlp)
-        // The way yt-dlp puts it.
-        let program = scratch["tools/yt-dlp/1.0/yt_dlp/__main__.py"]
-        try Data("phantomjs --version || { echo 'ERROR: [iq.com] x: PhantomJS not found, Please download it from https://phantomjs.org/download.html' >&2; exit 1; }".utf8).write(to: program)
-        let errand = Errand(.ytdlp, from: toolbox, for: Lookup(url: URL(string: "https://www.iq.com/play/x")!), session: nil, .init())
-        let answer = try await errand.run(["x"])
-        XCTAssertEqual(answer.text, "2.1.1\n", answer.errors)
-        XCTAssertEqual(toolbox.version(of: .phantomjs), "2.1.1")
-        _ = try await errand.run(["x"])
-        XCTAssertEqual(fake.server.count("/phantomjs-2.1.1.tar.gz"), 1)
-
-        let folder = "tools/phantomjs/" + String(fake.sources.phantomHash.prefix(40)), phantom = scratch[folder + "/phantomjs"]
-        XCTAssertFalse(contents(folder).contains("examples"))
-        func attempt(_ how: String, _ file: URL) async throws -> String { try await Subprocess.run(phantom, [how, file.path]).text }
-        let own = scratch["cookies.txt"], written = try await attempt("write", own), read = try await attempt("read", phantom)
-        XCTAssertEqual(written, "allowed\n", "yt-dlp passes everything through the folder for temporary files")
-        XCTAssertEqual(read, "allowed\n")
-        #if os(macOS)
-        let private_ = URL(fileURLWithPath: #filePath), elsewhere = URL(fileURLWithPath: "/private/tmp/xdm-\(UUID().uuidString)")
-        let secret = try await attempt("read", private_), stray = try await attempt("write", elsewhere)
-        if private_.path.hasPrefix("/Users/") { XCTAssertEqual(secret, "refused\n") }
-        XCTAssertEqual(stray, "refused\n")
-        #endif
+    func testClearsAwayWhatVersion2Had() async throws {
+        for path in ["lux/v0.24.1", "you-get/0.4", "phantomjs/x", "gallery-dl/1.5"] { try FileManager.default.createDirectory(at: scratch["tools/" + path], withIntermediateDirectories: true) }
+        await fake.toolbox.removeRetired()
+        XCTAssertEqual(contents("tools"), ["gallery-dl"])
     }
 
     func testNobodyWaitsForAnInstallation() async throws {
@@ -292,9 +229,9 @@ final class ToolboxTests: XCTestCase {
 
     func testFindsChecksum() {
         let hash = String(repeating: "ab", count: 32)
-        XCTAssertEqual(Toolbox.hash(of: "lux.zip", in: "\(String(repeating: "0", count: 64))  lux\n\(hash)  lux.zip\n"), hash)
-        XCTAssertEqual(Toolbox.hash(of: "lux.zip", in: "\(hash.uppercased()) *lux.zip"), hash)
-        XCTAssertNil(Toolbox.hash(of: "lux.zip", in: "<html>Unicorn!</html>"))
-        XCTAssertNil(Toolbox.hash(of: "lux.zip", in: "short  lux.zip"))
+        XCTAssertEqual(Toolbox.hash(of: "x.zip", in: "\(String(repeating: "0", count: 64))  x\n\(hash)  x.zip\n"), hash)
+        XCTAssertEqual(Toolbox.hash(of: "x.zip", in: "\(hash.uppercased()) *x.zip"), hash)
+        XCTAssertNil(Toolbox.hash(of: "x.zip", in: "<html>Unicorn!</html>"))
+        XCTAssertNil(Toolbox.hash(of: "x.zip", in: "short  x.zip"))
     }
 }

@@ -67,22 +67,12 @@ public enum SignIns {
 
     /// Hands all of them to a command the user typed.
     /// - Returns: what to put in front of the arguments. `file` has to be deleted afterwards.
-    public static func arguments(for tool: Tool, _ arguments: [String]) throws -> (arguments: [String], file: URL?) {
-        var jar = CookieJar(all.flatMap(\.cookies))
-        // lux sends whatever it gets to every server, so it only gets what is meant for the page.
-        if tool == .lux {
-            guard let link = arguments.last(where: { $0.hasPrefix("http") }).flatMap({ URL(string: $0) }), let entry = entry(for: link) else { return ([], nil) }
-            jar = CookieJar(entry.cookies)
-            return try hand(jar.header(for: link) ?? "", to: "-c")
-        }
-        return try hand(jar.netscapeFile(), to: tool == .youget ? "-c" : "--cookies")
-    }
-
-    private static func hand(_ text: String, to option: String) throws -> ([String], URL?) {
-        guard !text.isEmpty else { return ([], nil) }
+    public static func arguments() throws -> (arguments: [String], file: URL?) {
+        let jar = CookieJar(all.flatMap(\.cookies))
+        guard !jar.isEmpty else { return ([], nil) }
         let file = Paths.cache.appendingPathComponent("session-\(UUID().uuidString).txt")
-        try Paths.writePrivate(Data(text.utf8), to: file)
-        return ([option, file.path], file)
+        try Paths.writePrivate(Data(jar.netscapeFile().utf8), to: file)
+        return (["--cookies", file.path], file)
     }
 
     /// The part of an address that belongs to one owner: `instagram.com` for `www.instagram.com`, `bbc.co.uk` for `news.bbc.co.uk`.

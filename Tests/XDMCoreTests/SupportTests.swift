@@ -128,7 +128,7 @@ final class CookieTests: XCTestCase {
     func testNetscapeFileFormat() {
         let lines = jar.netscapeFile().split(separator: "\n").map(String.init)
         XCTAssertEqual(lines[0], "# Netscape HTTP Cookie File")
-        // you-get drops cookies that have no end.
+        // Cookies without an end get a late one.
         XCTAssertTrue(lines.contains(".example.com\tTRUE\t/\tTRUE\t2147483647\tsession\ts3cret"), "\(lines)")
         XCTAssertTrue(lines.contains("www.example.com\tFALSE\t/\tFALSE\t2147483647\thost\th"), "\(lines)")
     }

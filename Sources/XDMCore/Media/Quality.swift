@@ -134,7 +134,7 @@ public enum Preference: String, Codable, CaseIterable, Sendable {
     case efficient
 }
 
-/// One thing that can be downloaded: an entry of yt-dlp's format list, a stream of the other tools or a file of a gallery.
+/// One thing that can be downloaded: an entry of yt-dlp's format list or a file of a gallery.
 struct MediaFormat: Codable, Equatable, Sendable {
     var id: String
     var url: URL
@@ -170,7 +170,9 @@ struct MediaFormat: Codable, Equatable, Sendable {
     var name: String?
 
     init(file url: URL, number: Int, name: String?, ext: String, size: Int64? = nil, headers: [String: String] = [:]) {
-        self.init(id: String(number), url: url, ext: ext.lowercased())
+        (id, self.url, self.ext) = (String(number), url, ext.lowercased())
+        proto = url.pathExtension.lowercased() == "m3u8" || self.ext == "m3u8" ? "m3u8_native" : url.scheme ?? "https"
+        if self.ext == "m3u8" { self.ext = "mp4" }
         (self.number, self.name, self.size, self.headers) = (number, name, size.flatMap { $0 > 0 ? $0 : nil }, headers)
     }
 

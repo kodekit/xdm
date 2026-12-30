@@ -71,10 +71,11 @@ final class Agent: NSObject, NSApplicationDelegate {
         window?.host.send(.browserCalled)
     }
 
-    /// yt-dlp is always there. The other tools come when they are needed, and everything that is there stays current.
+    /// yt-dlp is always there. gallery-dl comes when it is needed, and everything that is there stays current.
     private func updateTools() {
         let settings = settings, toolbox = Toolbox.shared
         Task {
+            await toolbox.removeRetired()
             try? await toolbox.install(.ytdlp, settings.ytdlpChannel)
             if settings.updatesTools { await toolbox.updateAll(settings.ytdlpChannel) }
             releaseFreeMemory()

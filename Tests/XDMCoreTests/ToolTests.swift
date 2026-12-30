@@ -16,163 +16,6 @@ final class ReaderTests: XCTestCase {
         try await Prober(folder: scratch["lookups"]).media(Lookup(url: URL(string: link)!, context: HTTPContext(jar: jar), tool: tool), options: options, fresh: true).info
     }
 
-    // MARK: Lux
-
-    func testLux() async throws {
-        let lux = FakeTool(scratch, .lux), page = "https://www.bilibili.com/video/BV1"
-        // Pictures and one sound for all of them, as on Bilibili, and an old version in two parts.
-        lux.answer(text: """
-            [
-            	{
-            		"url": "\(page)",
-            		"site": "哔哩哔哩 bilibili.com",
-            		"title": " 折月亮 第1集 ",
-            		"type": "video",
-            		"streams": {
-            			"80-7": {"id": "80-7", "quality": "高清 1080P avc1.640032", "parts": [
-            				{"url": "http://127.0.0.1:1/80.m4s", "size": 9000, "ext": "mp4"}, {"url": "http://127.0.0.1:1/a.m4s", "size": 1000, "ext": "mp4"}], "size": 10000, "ext": "mp4", "NeedMux": true},
-            			"64-12": {"id": "64-12", "quality": "高清 720P hev1.1.6.L120.90", "parts": [
-            				{"url": "http://127.0.0.1:1/64.m4s", "size": 4000, "ext": "mp4"}, {"url": "http://127.0.0.1:1/a.m4s", "size": 1000, "ext": "mp4"}], "size": 5000, "ext": "mp4", "NeedMux": true},
-            			"flv360": {"id": "flv360", "quality": "流畅 360P", "parts": [
-            				{"url": "http://127.0.0.1:1/1.flv", "size": 700, "ext": "flv"}, {"url": "http://127.0.0.1:1/2.flv", "size": 800, "ext": "flv"}], "size": 1500, "ext": "flv", "NeedMux": false}
-            		},
-            		"caption": null,
-            		"err": null
-            	}
-            ]
-            """)
-        let info = try await look(.lux, page)
-        XCTAssertEqual(info.title, "折月亮 第1集")
-        XCTAssertEqual(info.site, "bilibili.com")
-        let rows = info.qualities.filter { !$0.isTrack }
-        XCTAssertEqual(rows.map(\.label), ["1080p", "720p", "M4A", "MP3"], "what the tool itself would have to join comes last")
-        XCTAssertEqual(rows.map(\.codecs), ["H.264 + AAC", "HEVC + AAC", "AAC", "MP3"])
-        XCTAssertEqual(rows[0].bytes, 10_000)
-        XCTAssertEqual(rows[0].id, "80-7+80-7~sound")
-        XCTAssertEqual(lux.calls, ["-j " + page])
-
-        lux.answer(text: "[{\"site\":\"X\",\"title\":\"t\",\"type\":\"video\",\"streams\":{\"flv360\":{\"quality\":\"360P\",\"parts\":[{\"url\":\"http://127.0.0.1:1/1.flv\",\"size\":7,\"ext\":\"flv\"},{\"url\":\"http://127.0.0.1:1/2.flv\",\"size\":8,\"ext\":\"flv\"}],\"size\":15,\"ext\":\"flv\"}}}]")
-        let parts = try await look(.lux, page)
-        XCTAssertEqual(parts.qualities.first?.label, "360p", "if there is nothing else, Lux does it")
-        XCTAssertEqual(parts.qualities.first?.bytes, 15)
-    }
-
-    func testLuxPictures() async throws {
-        let lux = FakeTool(scratch, .lux)
-        lux.answer(text: "[{\"site\":\"Instagram instagram.com\",\"title\":\"Instagram x\",\"type\":\"image\",\"streams\":{\"default\":{\"quality\":\"\",\"parts\":[{\"url\":\"http://127.0.0.1:1/1.jpg\",\"size\":10,\"ext\":\"jpg\"},{\"url\":\"http://127.0.0.1:1/2.mp4\",\"size\":20,\"ext\":\"mp4\"}],\"size\":30}}}]")
-        let info = try await look(.lux, "https://www.instagram.com/p/x/")
-        XCTAssertEqual(info.qualities.map(\.label), ["All 2 files", "Picture 1", "Video 2"])
-        XCTAssertEqual(info.qualities.map(\.kind), [.all, .file, .file])
-        XCTAssertEqual(info.qualities.map(\.bytes), [30, 10, 20])
-    }
-
-    func testLuxProblems() async throws {
-        let lux = FakeTool(scratch, .lux), page = "https://www.iq.com/play/x"
-        func answer(_ text: String, _ status: Int = 0) async -> XDMError? {
-            lux.save(text)
-            lux.answer("cat \"$D/text\"; exit \(status)")
-            return await problem { _ = try await self.look(.lux, page) }
-        }
-        let none = await answer("[{\"site\":\"Facebook facebook.com\",\"title\":\"x\",\"type\":\"video\",\"streams\":{}}]")
-        XCTAssertEqual(none?.message, "Lux found nothing to download on this page.")
-        let unknown = await answer("[{\"site\":\"Universal\",\"title\":\"x\",\"type\":\"text/html\",\"streams\":{\"default\":{\"parts\":[{\"url\":\"\(page)\",\"size\":10,\"ext\":\"html\"}]}}}]")
-        XCTAssertEqual(unknown?.message, "Lux does not know this site.")
-        func trace(_ message: String) -> String { "Downloading \(page) error:\n\(message)\ngithub.com/iawia002/lux/request.Request\n\t/home/x/request.go:116\nruntime.main\n\t/usr/local/go/proc.go:302\n" }
-        let api = await answer(trace("http://cache.video.qiyi.com/vps?tvid=54744&vid=abe2&secret=1 request error: HTTP 404"), 1)
-        XCTAssertEqual(api?.message, "Lux could not read this page. (cache.video.qiyi.com request error: HTTP 404)", "that is no reason to believe that the video is gone")
-        let gone = await answer(trace("\(page) request error: HTTP 404"), 1)
-        XCTAssertEqual(gone?.message, "iq.com has nothing at this address any more.")
-        let login = await answer(trace("can't play this video: VIP only"), 1)
-        XCTAssertEqual(login?.kind, .needsLogin)
-        let unreachable = await answer(trace("Get \"\(page)\": dial tcp: lookup www.iq.com: no such host"), 1)
-        XCTAssertEqual(unreachable?.kind, .network)
-    }
-
-    /// Lux would send every cookie to every server, so it only gets those for the page, as one line.
-    func testLuxGetsOnlyTheCookiesOfThePage() async throws {
-        let lux = FakeTool(scratch, .lux)
-        lux.save("[{\"site\":\"x\",\"title\":\"x\",\"type\":\"video\",\"streams\":{\"1\":{\"quality\":\"720P\",\"parts\":[{\"url\":\"http://127.0.0.1:1/1.mp4\",\"size\":7,\"ext\":\"mp4\"}],\"size\":7,\"ext\":\"mp4\"}}}]", as: "page")
-        lux.answer("[ -n \"$session\" ] && cat \"$D/page\" || { printf 'Downloading x error:\\nHTTP 403\\n'; exit 1; }")
-        let jar = CookieJar([CookieRecord(name: "SESSDATA", value: "s3cret", domain: ".bilibili.com"), CookieRecord(name: "other", value: "o", domain: ".example.com")])
-        _ = try await look(.lux, "https://www.bilibili.com/video/x", jar: jar)
-        XCTAssertEqual(lux.calls.count, 2, "only after the site refused")
-        XCTAssertTrue(lux.calls[1].hasPrefix("-c "))
-        XCTAssertEqual(lux.sessions, "-rw-------\nSESSDATA=s3cret")
-    }
-
-    // MARK: you-get
-
-    func testYouGet() async throws {
-        let youget = FakeTool(scratch, .youget), page = "https://v.example.cn/1"
-        youget.answer(text: """
-            [DEBUG] get_location: \(page)
-            {
-                "url": "\(page)",
-                "title": "A film",
-                "site": "Bilibili",
-                "streams": {
-                    "dash-flv": {
-                        "container": "mp4",
-                        "quality": "高清 1080P avc1.640032",
-                        "src": [
-                            [
-                                "http://127.0.0.1:1/80.m4s"
-                            ],
-                            [
-                                "http://127.0.0.1:1/a.m4s"
-                            ]
-                        ],
-                        "size": 12345
-                    },
-                    "flv480": {
-                        "container": "flv",
-                        "video_profile": "480P",
-                        "src": [
-                            "http://127.0.0.1:1/480.flv"
-                        ],
-                        "size": Infinity
-                    }
-                },
-                "extra": {
-                    "referer": "https://v.example.cn/",
-                    "ua": "Agent"
-                }
-            }
-            """)
-        let prober = Prober(folder: scratch["lookups"]), details = try await prober.media(Lookup(url: URL(string: page)!, tool: .youget))
-        XCTAssertEqual(details.info.title, "A film")
-        let rows = details.info.qualities.filter { !$0.isTrack }
-        XCTAssertEqual(rows.map(\.label), ["1080p", "480p", "M4A", "MP3"])
-        XCTAssertEqual(rows[0].codecs, "H.264 + AAC")
-        XCTAssertEqual(rows[1].container, "flv")
-        let format = details.formats.first { $0.id == "flv480" }!
-        XCTAssertEqual(details.context(for: format).headers, ["Referer": "https://v.example.cn/", "User-Agent": "Agent"])
-        XCTAssertNil(format.size)
-    }
-
-    func testYouGetProblems() async throws {
-        let youget = FakeTool(scratch, .youget), page = "https://www.iq.com/play/x"
-        youget.answer(text: "{\n    \"url\": null,\n    \"title\": \"x\",\n    \"site\": \"iq.com\",\n    \"streams\": {\n        \"__default__\": {\n            \"container\": null,\n            \"size\": null,\n            \"src\": [\n                \"\(page)\"\n            ]\n        }\n    }\n}")
-        let itself = await problem { _ = try await self.look(.youget, page) }
-        XCTAssertEqual(itself?.message, "you-get found nothing to download on this page.", "the page itself is no video")
-        youget.save("[DEBUG] get\nTraceback (most recent call last):\n  File \"x.py\", line 33, in download\n    for item in post['items']:\nKeyError: 'items'\n")
-        youget.answer("cat \"$D/text\" >&2; exit 1")
-        let changed = await problem { _ = try await self.look(.youget, page) }
-        XCTAssertEqual(changed?.kind, .unsupported)
-        youget.save("\u{1b}[31murllib.error.HTTPError: HTTP Error 403: Forbidden\u{1b}[0m\n")
-        let refused = await problem { _ = try await self.look(.youget, page) }
-        XCTAssertEqual(refused?.kind, .needsLogin)
-        XCTAssertTrue(refused!.message.contains("(HTTPError: HTTP Error 403: Forbidden)"), refused!.message)
-    }
-
-    func testYouGetPictures() async throws {
-        let youget = FakeTool(scratch, .youget)
-        func object(_ link: String, _ ext: String) -> String { "{\n    \"title\": \"Post\",\n    \"streams\": {\n        \"__default__\": {\n            \"container\": \"\(ext)\",\n            \"size\": 5,\n            \"src\": [\n                \"\(link)\"\n            ]\n        }\n    }\n}\n" }
-        youget.answer(text: object("http://127.0.0.1:1/1.jpg", "jpg") + object("http://127.0.0.1:1/2.mp4", "mp4"))
-        let info = try await look(.youget, "https://www.instagram.com/p/x/")
-        XCTAssertEqual(info.qualities.map(\.label), ["All 2 files", "Picture 1", "Video 2"])
-    }
-
     // MARK: gallery-dl
 
     func testGallery() async throws {
@@ -238,15 +81,6 @@ final class ReaderTests: XCTestCase {
 
     // MARK: Details
 
-    func testNumbersInNames() {
-        XCTAssertEqual(ToolStream.height(in: "高清 1080P60"), 1080)
-        XCTAssertEqual(ToolStream.height(in: "1920x1080 mp4"), 1080)
-        XCTAssertEqual(ToolStream.height(in: "超清 4K"), 2160)
-        XCTAssertEqual(ToolStream.height(in: "720p video/mp4; codecs=\"avc1.64001F, mp4a.40.2\""), 720)
-        XCTAssertNil(ToolStream.height(in: "original 12345"))
-        XCTAssertEqual(ToolStream.codecs(in: "video/mp4; codecs=\"av01.0.05M.08, opus\"").map(\.family), [.av1, .opus])
-    }
-
     /// yt-dlp writes one line for each video of a list, which can be thousands long.
     func testLongPlaylist() async throws {
         let ytdlp = FakeTool(scratch)
@@ -306,25 +140,37 @@ final class SignInTests: XCTestCase {
     }
 
     func testSignInsForTypedCommands() throws {
-        XCTAssertEqual(try SignIns.arguments(for: .lux, ["https://www.instagram.com/p/1/"]).arguments, [])
+        XCTAssertEqual(try SignIns.arguments().arguments, [])
         for (site, value) in [("instagram.com", "a"), ("youtube.com", "b")] { try SignIns.save(.init(site: site, cookies: [CookieRecord(name: "s", value: value, domain: "." + site)])) }
-        for (tool, option) in [(Tool.ytdlp, "--cookies"), (.gallery, "--cookies"), (.youget, "-c")] {
-            let (arguments, file) = try SignIns.arguments(for: tool, ["x"])
-            XCTAssertEqual(arguments, [option, file!.path])
-            let text = try String(contentsOf: file!, encoding: .utf8)
-            XCTAssertTrue(text.contains("instagram.com") && text.contains("youtube.com"))
-            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file!.path)[.posixPermissions] as? Int, 0o600)
-        }
-        let lux = try SignIns.arguments(for: .lux, ["-i", "https://www.instagram.com/p/1/"])
-        XCTAssertEqual(try String(contentsOf: lux.file!, encoding: .utf8), "s=a")
-        XCTAssertEqual(try SignIns.arguments(for: .lux, ["https://example.com/"]).arguments, [])
+        let (arguments, file) = try SignIns.arguments()
+        XCTAssertEqual(arguments, ["--cookies", file!.path])
+        let text = try String(contentsOf: file!, encoding: .utf8)
+        XCTAssertTrue(text.contains("instagram.com") && text.contains("youtube.com"))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file!.path)[.posixPermissions] as? Int, 0o600)
+    }
+
+    /// YouTube is out of reach without a JavaScript engine. In version 2 only the button handed one over, not a typed command.
+    func testTypedCommandsGetTheJavaScriptEngine() async throws {
+        let engine = scratch["xdm-js"]
+        try Data("#!/bin/sh\n".utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        setenv("XDM_JS", engine.path, 1)
+        defer { unsetenv("XDM_JS") }
+        let ytdlp = FakeTool(scratch), gallery = FakeTool(scratch, .gallery), link = "https://www.youtube.com/watch?v=x"
+        for tool in [ytdlp, gallery] { tool.answer("") }
+        for tool in Tool.allCases { _ = try await Toolbox(home: scratch["tools"]).command(for: tool).run(["-F", link], in: scratch.url) { _ in } }
+        XCTAssertEqual(ytdlp.calls, ["--no-js-runtimes --js-runtimes quickjs:\(engine.path) -F \(link)"])
+        XCTAssertEqual(gallery.calls, ["-F \(link)"])
+        ytdlp.answer(json: ["title": "x", "formats": [["format_id": "1", "ext": "mp4", "protocol": "https", "url": "http://127.0.0.1:1/x", "height": 720]]])
+        _ = try await Prober(folder: scratch["lookups"]).media(Lookup(url: URL(string: link)!))
+        XCTAssertEqual(ytdlp.calls.last!.components(separatedBy: "--js-runtimes").count, 2, "the button's way still has it, once")
     }
 
     /// The window for commands shows everything at once, also what comes without a new line.
     func testLiveOutput() async throws {
-        let tool = FakeTool(scratch, .youget), seen = Locked<[(String, Date)]>([])
+        let tool = FakeTool(scratch, .gallery), seen = Locked<[(String, Date)]>([])
         tool.answer("printf 'a'; sleep 0.3; printf 'b\\r' >&2; sleep 0.3; pwd; exit 3")
-        let command = try await Toolbox(home: scratch["tools"]).command(for: .youget)
+        let command = try await Toolbox(home: scratch["tools"]).command(for: .gallery)
         let status = try await command.run(["x y", "z"], in: scratch["tools"].deletingLastPathComponent()) { data in seen.with { $0.append((String(decoding: data, as: UTF8.self), Date())) } }
         XCTAssertEqual(status, 3)
         XCTAssertEqual(tool.calls, ["x y z"])

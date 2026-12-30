@@ -73,13 +73,12 @@ final class ConversionTests: ManagerCase {
     }
 
     func testAFinishedDownload() async throws {
-        await manager.update { $0.usesCategoryFolders = true }
         let clip = try await add("clip.mp4")
         XCTAssertTrue(clip.isConvertible)
         await manager.convert([clip.id], to: .mp3)
         try await wait { $0.count == 2 && [.completed, .failed].contains($0[0].state) }
         let song = manager.snapshot.items[0]
-        XCTAssertEqual(song.file, downloads.appendingPathComponent("Videos/clip.mp3"), song.error ?? "")
+        XCTAssertEqual(song.file, downloads.appendingPathComponent("clip.mp3"), song.error ?? "")
         XCTAssertEqual(song.category, .music)
         XCTAssertTrue(song.summary().hasSuffix("Made from “clip.mp4”"), song.summary())
         let contents = try await manager.prober.toolbox.contents(of: song.file!)
