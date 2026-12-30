@@ -63,6 +63,11 @@ final class ReaderTests: XCTestCase {
         let refused = await problem { _ = try await self.look(.gallery, page) }
         XCTAssertEqual(refused?.kind, .needsLogin)
         XCTAssertTrue(refused!.message.contains("Settings → Sign-ins"), refused!.message)
+        for hidden in ["UnboundLocalError\", \"message\": \"cannot access local variable 'page' where it is not associated with a value", "AbortExtraction\", \"message\": \"You've been blocked by network security."] {
+            gallery.answer(text: "[-1, {\"error\": \"\(hidden)\"}]")
+            let turnedAway = await problem { _ = try await self.look(.gallery, page) }
+            XCTAssertEqual(turnedAway?.kind, .needsLogin, "so that the browser's sign-in gets a try")
+        }
         // A site that gets too many requests is not asked for minutes while someone waits for the list.
         gallery.answer("echo \"[gallery-dl][error] HttpError: '429 Too Many Requests' for 'https://x.example/'\" >&2; exit 4")
         let throttled = await problem { _ = try await self.look(.gallery, page) }
