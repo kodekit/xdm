@@ -49,3 +49,22 @@ jobs:
           path: |
             build/XDM.dmg
             build/shots
+
+  # A tag such as v3.0.0 publishes the disk image, but only if everything above has passed.
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: write, actions: read }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag has to name the version in the app
+        run: scripts/check-tag.sh "$GITHUB_REF_NAME"
+      - name: Get the disk image that was tested
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name XDM --dir out
+      - name: Publish
+        run: |
+          mv out/XDM.dmg . && sha256sum XDM.dmg > XDM.dmg.sha256
+          gh release create "$GITHUB_REF_NAME" XDM.dmg XDM.dmg.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag --title "XDM ${GITHUB_REF_NAME#v}" --generate-notes
