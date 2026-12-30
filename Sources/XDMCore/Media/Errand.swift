@@ -105,7 +105,9 @@ struct Errand: Sendable {
         // Addresses can be pages long. Whose they are is enough.
         let message = message.replacingOccurrences(of: #"https?://([^/\s'"]+)[^\s'"]*"#, with: "$1", options: .regularExpression), text = message.lowercased()
         func has(_ parts: String...) -> Bool { parts.contains { text.contains($0) } }
-        if has("login", "log in", "sign in", "logged in", "cookies", "401", "403", "unauthorized", "forbidden", "authrequired", "authorizationerror", "premium", "vip") {
+        // Instagram hides from strangers in many ways, and gallery-dl 1.32 stumbles over them. Reddit blocks some networks.
+        let isHidden = site == "instagram.com" && session?.isEmpty != false && has("unboundlocalerror", "not found", "notfounderror", "could not be found")
+        if isHidden || has("redirect to", "blocked by network security", "login", "log in", "sign in", "logged in", "cookies", "401", "403", "unauthorized", "forbidden", "authrequired", "authorizationerror", "premium", "vip") {
             return XDMError(.needsLogin, "\(site) refuses this without a sign-in. Sign in there in your browser and start from the page, or add your sign-in in XDM under Settings → Sign-ins. (\(message.prefix(200)))")
         }
         if isAboutTheSite && has("404", "not found") || has("notfounderror") { return XDMError(.unsupported, "\(site) has nothing at this address any more.") }

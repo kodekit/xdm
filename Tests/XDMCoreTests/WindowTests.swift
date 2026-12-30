@@ -54,7 +54,7 @@ final class WindowTests: ManagerCase {
         XCTAssertEqual(seen.items.map(\.id), manager.snapshot.items.map(\.id))
         XCTAssertEqual(seen.items[0].context, HTTPContext(), "the window has no use for sign-ins")
         XCTAssertNil(seen.items[0].token)
-        XCTAssertTrue(seen.other.current.contains { if case .settings(let s) = $0 { return s.folder == downloads }; return false })
+        try await until("the settings") { seen.other.current.contains { if case .settings(let s) = $0 { return s.folder == downloads }; return false } }
 
         client.send(.resume([secret.id]))
         try await until("the download") { seen.items[0].state == .completed }
