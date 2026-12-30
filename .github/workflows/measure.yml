@@ -1,0 +1,34 @@
+name: Measure (to be removed)
+on: { push: { branches: ['claude/project-thread-8j3yoi'] } }
+permissions: { contents: read }
+jobs:
+  measure:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    strategy: { fail-fast: false, matrix: { ref: ['version-2.0', 'claude/project-thread-8j3yoi'] } }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: '${{ matrix.ref }}' }
+      - run: scripts/build-app.sh
+      - name: Memory
+        run: |
+          export XDM_HOME=/tmp/xh; mkdir -p $XDM_HOME
+          H=build/XDM.app/Contents/Helpers/xdm
+          mem() { for p in $(pgrep -f 'XDM.app/Contents/MacOS/XDM'); do echo "$1: $(ps -o args= -p $p | sed 's/.*MacOS.//') $(footprint -p $p 2>/dev/null | grep -Eo 'Footprint: .*' | head -1) rss=$(ps -o rss= -p $p)KB"; done; }
+          build/XDM.app/Contents/MacOS/XDM --background & sleep 5; mem "after 5 s"
+          for i in $(seq 40); do $H tools | grep -q '^yt-dlp *[0-9]' && break; sleep 3; done; sleep 15; mem "idle, yt-dlp installed"
+          $H tools; $H add https://nodejs.org/dist/v22.11.0/node-v22.11.0-darwin-x64.tar.gz; sleep 3; mem "downloading"; sleep 25; mem "after download"
+          python3 - <<'P'
+          import socket,struct,json,time
+          s=socket.socket(socket.AF_UNIX); s.connect('/tmp/xh/xdm.sock'); b=json.dumps({"type":"show"}).encode(); s.sendall(struct.pack('<I',len(b))+b); time.sleep(1)
+          P
+          sleep 8; mem "window open"; pkill -f -- 'XDM --window'; sleep 20; mem "window closed"
+          pkill -f 'MacOS/XDM' || true
+      - name: Real pages
+        if: always()
+        run: |
+          export XDM_HOME=/tmp/xh; H=$PWD/build/XDM.app/Contents/Helpers/xdm; cd /tmp
+          echo "--- typed command"; $H run yt-dlp -v -F 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' 2>&1 | tail -45 || true
+          echo "--- button's way"; $H look 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' 2>&1 | tail -20 || true
+          for u in 'https://danbooru.donmai.us/posts?tags=bonocho' 'https://www.instagram.com/p/BsOGulcndj-/' 'https://bsky.app/profile/bsky.app' 'https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons.jpg' 'https://imgur.com/gallery/dqOyj'; do echo "--- $u"; $H look "$u" --with gallery-dl 2>&1 | head -8 || true; done
+          mkdir -p /tmp/o; echo "--- get"; $H get 'https://commons.wikimedia.org/wiki/File:Tour_Eiffel_Wikimedia_Commons.jpg' --with gallery-dl -o /tmp/o; ls -lR /tmp/o
