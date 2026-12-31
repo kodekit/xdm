@@ -1,5 +1,12 @@
 # Changes
 
+## 3.0.3
+
+- **Fixed**: the button on a video that lies below a frame of another site, such as an advertisement on iq.com. It did not appear or
+  went away after some seconds.
+
+After updating, click the round arrow on XDM's card in `chrome://extensions` once.
+
 ## 3.0.2
 
 - **Changed**: sizes and formats are fetched by themselves as soon as the page of a video is open, or a video plays or has the
