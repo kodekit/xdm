@@ -37,27 +37,14 @@ async function main() {
     for (let moves = 0; Date.now() - before < 8000; moves++) { await page.mouse.move(box.x + box.width / 2 + moves % 5, box.y + box.height / 2); await sleep(300); }
     if (shots) await page.screenshot({ path: path.join(shots, `live-${name}-button.png`) });
   }
-  if (process.env.AD) {
-    const at = () => page.locator('[data-test=here]').boundingBox(), size = await page.evaluate(() => document.documentElement.clientWidth);
-    console.log('frames', page.frames().map(f => f.url().slice(0, 70)));
-    for (const round of [1, 2, 3, 4, 5, 6]) {
-      const b = await at(); if (!b) break;
-      const x = Math.min(b.x + b.width, size) - 66, y = Math.max(b.y, 0) + 24;
-      for (let i = 0; i < 4; i++) { await page.mouse.move(b.x + b.width / 2 + i * 9, Math.min(b.y + b.height / 2, 400) + i); await sleep(200); }
-      const start = Date.now(); await page.mouse.click(x, y); await sleep(1500);
-      await page.screenshot({ path: path.join(shots, `live-${name}-round${round}.png`) });
-      console.log(round, JSON.stringify(b), x, y, (await rows(page)).join(' | '));
-      await page.mouse.click(x, y); await sleep(15000);
-    }
-  }
   step = 'find the button';
   await openMenu(page, '[data-test=here]');
   step = 'wait for the list';
   let start = Date.now();
   if (process.env.TOOL) { await click(page, await find(page, 'tab', process.env.TOOL)); start = Date.now(); }
   await find(page, 'title', '', 45_000);
-  const listed = Date.now() - start, row = await find(page, 'row', label, 45000).catch(() => null);
-  console.log(`${name}: list after ${listed} ms, ${label} after ${Date.now() - start} ms\n  ${(await rows(page)).join('\n  ')}`);
+  const listed = Date.now() - start, row = await find(page, 'row', label, 2000).catch(() => null);
+  console.log(`${name}: list after ${listed} ms\n  ${(await rows(page)).join('\n  ')}`);
   if (shots) await page.screenshot({ path: path.join(shots, `live-${name}.png`) });
   if (!row) throw new Error(`no quality called ${label}`);
   step = 'download';
