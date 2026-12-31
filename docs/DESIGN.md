@@ -58,6 +58,9 @@ Not goals: getting around copy protection, sign-ins or robot checks.
    cannot be looked up again. The user gives a new one, in Properties or by clicking *Download* on the page once more. If size
    and marks of the file are the same, the download goes on where it was.
 
+A page that plays a single file is also given to yt-dlp, and the list grows if it knows more qualities of the same length.
+Advertisements of Google's player lie in a frame of their own; on known sites the button there means the page around it.
+
 If yt-dlp fails on a site it should know, the streams the tab has loaded are offered instead.
 
 ## How a photo is found

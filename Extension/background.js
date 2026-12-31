@@ -32,6 +32,7 @@ chrome.runtime.onConnect.addListener(port => {
 // Looking up
 
 async function look(query, sender, menu, send) {
+  query = behindAd(query, sender);
   const { tab, frame, candidates } = await (menu.meant = videosMeant(query, sender));
   const onProgress = ({ name, fraction }) => send({ type: 'progress', name, fraction });
   const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id, { onProgress }).catch(error => ({ ...c, error }))));
@@ -42,9 +43,17 @@ async function look(query, sender, menu, send) {
     const streams = (await candidatesFor({ ...query, link: null, tool: null }, tab, frame, sender.documentId)).filter(c => c.kind !== 'page');
     found = arrange((await inspectAll(streams)).filter(c => c.reply && near(lengthOf(c), query.duration)), query);
   }
-  if (!found.length) throw looked[0].error;
+  // An addition to the file that plays has to be the same video, not another one of the page.
+  if (query.isMore && query.duration) found = found.filter(c => near(lengthOf(c), query.duration));
+  if (!found.length) throw looked[0].error ?? Object.assign(new Error('Nothing else was found.'), { kind: 'none' });
   menu.sources = found;
   send({ type: 'found', sources: found.map(describe) });
+}
+
+/** Google's player for ads lies over that of the site, in a frame of its own. Someone who clicks there wants the video behind it. */
+function behindAd(query, sender) {
+  const isAd = sender.tab && /^https:\/\/imasdk\.googleapis\.com\//.test(sender.url) && XDMSites.isKnown(sender.tab.url);
+  return isAd ? { ...query, link: XDMSites.link(null, sender.tab.url), tool: 'yt-dlp', duration: null, height: null } : query;
 }
 
 async function videosMeant(query, sender) {
@@ -113,10 +122,13 @@ const ahead = { asked: new Map(), waiting: [], isBusy: false, pausedUntil: 0 };
 async function lookAhead(query, sender) {
   const { ahead: isOn = true } = await chrome.storage.local.get('ahead');
   if (!isOn || sender.tab.incognito || Date.now() < ahead.pausedUntil) return;
+  query = behindAd(query, sender);
   query.tool = query.link ? 'yt-dlp' : null;
-  const { tab, candidates } = await videosMeant(query, sender);
+  const { tab, frame, candidates } = await videosMeant(query, sender);
   // On sites nobody knows, a tool only starts once the pointer is on the button.
   if (!query.link && !query.isClose && candidates.some(c => c.kind === 'page')) return;
+  // The menu also asks what else the site has if the page plays a single file.
+  if (!query.link && query.isClose && candidates.every(c => c.kind === 'file')) candidates.push(...await candidatesFor({ ...query, tool: 'yt-dlp' }, tab, frame, sender.documentId));
   const key = candidates.map(c => c.request.url).join(' '), before = ahead.asked.get(key);
   if (before && before.until > Date.now()) return;
   ahead.asked.set(key, { until: Date.now() + 9 * 60_000 });

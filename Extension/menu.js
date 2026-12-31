@@ -47,15 +47,15 @@ globalThis.XDMMenu = (() => {
 
   /** What one of the tools has found, or without one what the page itself has loaded. */
   class View {
-    constructor({ gallery, ...query }, tool, { onAdded, onResize }, hasOthers = false) {
+    constructor({ gallery, ...query }, tool, { onAdded, onResize, onFound, onFailed }, hasOthers = false) {
       if (tool === PHOTOS) query.link = gallery;
       this.element = make('div', 'view');
       this.element.setAttribute('role', 'menu');
-      Object.assign(this, { query, tool, onAdded, onResize, hasOthers, quick: query.link ? QUICK[tool] ?? [] : [] });
+      Object.assign(this, { query, tool, onAdded, onResize, onFound, onFailed, hasOthers, quick: query.link ? QUICK[tool] ?? [] : [] });
       this.look();
     }
 
-    close() { clearInterval(this.pulse); this.port?.disconnect(); this.port = null; }
+    close() { clearInterval(this.pulse); this.port?.disconnect(); this.port = null; this.more?.close(); }
 
     look() {
       this.close();
@@ -82,7 +82,7 @@ globalThis.XDMMenu = (() => {
     receive(message) {
       const button = message.pick === undefined ? null : [...this.element.querySelectorAll('.row')].find(b => b.dataset.pick === JSON.stringify(message.pick));
       if (message.type === 'progress') this.status.textContent = `Installing ${message.name}… ${Math.floor(message.fraction * 100)} %`;
-      if (message.type === 'found') this.list(message.sources);
+      if (message.type === 'found' && (!this.onFound || this.onFound(message.sources))) this.list(message.sources);
       if (message.type === 'added') { if (button) this.mark(button, message.isResumed ? 'Continues where it stopped' : 'Added to XDM', 'done'); this.onAdded(); }
       if (message.type === 'error') this.fail(message, button);
     }
@@ -143,9 +143,24 @@ globalThis.XDMMenu = (() => {
         fold(tracks, `${tracks.length} original ${tracks.length === 1 ? 'format' : 'formats'}, as the site has them…`);
       });
       this.show(...parts);
+      if (!this.tool && !this.query.all && sources.every(s => s.isFile)) this.lookForMore(sources.flatMap(s => s.rows).length);
+    }
+
+    /** A page often plays one file of several. The site may have the others, which yt-dlp adds below if there are any. */
+    lookForMore(known) {
+      const rest = make('div', '', make('div', 'line')), end = () => { this.more?.close(); rest.remove(); this.onResize(); };
+      this.more = new View({ ...this.query, isMore: true }, 'yt-dlp', {
+        onAdded: this.onAdded, onResize: this.onResize, onFailed: end,
+        onFound: sources => sources.flatMap(s => s.rows).filter(r => !r.isSound && !r.isMore && !r.isTrack).length > known || end(),
+      });
+      this.more.status.textContent = 'Looking for more qualities…';
+      rest.append(this.more.element);
+      this.element.append(rest);
+      this.onResize();
     }
 
     fail({ message, kind }, button) {
+      if (this.onFailed && !button) return this.onFailed();
       this.isDone = true;
       const note = make('div', 'note error', message);
       note.setAttribute('role', 'alert');
