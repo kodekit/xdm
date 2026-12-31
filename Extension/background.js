@@ -11,6 +11,7 @@ const TOOLS = ['yt-dlp', 'gallery-dl'];
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'playlist' && sender.tab && typeof message.url === 'string') noticed(sender.tab.id, sender.documentId, message);
+  if (message.type === 'pointer' && sender.tab && sender.frameId) chrome.tabs.sendMessage(sender.tab.id, message, { frameId: 0 }).catch(() => {});
   if (message.type === 'ahead' && sender.tab) {
     lookAhead(message, sender).then(() => reply(null), () => reply(null));
     return true;

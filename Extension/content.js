@@ -40,6 +40,7 @@
       document.addEventListener('xdm-playlist-answer', answered);
       document.dispatchEvent(new CustomEvent('xdm-playlist-text', { detail: message.url }));
     }
+    if (message.type === 'pointer') pointerInFrame(message);
     if (message.type === 'video') reply({ ...describe(mainVideo()), gallery: XDMSites.gallery(null, location.href) });
   });
 
@@ -226,17 +227,54 @@
     if (video) { place(); hideSoon(1500); }
   }
 
+  // Advertisements and controls often lie over a video in a frame of their own. The page hears nothing of a pointer in there,
+  // so the script in the frame lets it know, once when the pointer comes and once when it goes.
+  let cover = null, isTold = false;
+  const isCovered = target => {
+    const a = cover?.getBoundingClientRect(), b = target.getBoundingClientRect();
+    return !!a && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  };
+  const tell = message => { if (chrome.runtime?.id) chrome.runtime.sendMessage({ type: 'pointer', ...message }).catch(() => {}); };
+  if (window !== top) document.addEventListener('pointerout', event => {
+    if (event.relatedTarget || !isTold) return;
+    isTold = false;
+    tell({ isAway: true });
+  }, { capture: true, passive: true });
+
+  function pointerInFrame({ isAway, x, y, width, height }) {
+    if (isAway) {
+      cover = null;
+      if (video && !ui.host.matches(':hover')) hideSoon();
+      return;
+    }
+    for (const frame of document.querySelectorAll('iframe')) {
+      if (Math.abs(frame.clientWidth - width) > 1 || Math.abs(frame.clientHeight - height) > 1) continue;
+      const r = frame.getBoundingClientRect(), found = videoAt(r.left + x, r.top + y, []);
+      cover ??= frame; // the video may come later
+      if (found) { cover = frame; return show(found); }
+    }
+  }
+
   addEventListener('pointermove', event => {
     if (event.timeStamp - lastMove < 120) return;
     lastMove = event.timeStamp;
+    pointed(event);
+  }, { capture: true, passive: true });
+
+  function pointed(event) {
+    cover = null;
     if (event.composedPath().includes(ui?.host)) return;
     const found = videoAt(event.clientX, event.clientY, event.composedPath()) ?? photoAt(event.clientX, event.clientY);
     if (found) show(found); else if (video) hideSoon();
-  }, { capture: true, passive: true });
+    if (window !== top && !found && !isTold && isLarge({ width: innerWidth, height: innerHeight })) {
+      isTold = true;
+      tell({ x: event.clientX, y: event.clientY, width: innerWidth, height: innerHeight });
+    }
+  }
 
   document.addEventListener('play', event => {
     const target = event.target;
-    if (target instanceof HTMLVideoElement && isLarge(target.getBoundingClientRect()) && isMedia(target) && !target.loop && !(target.autoplay && target.muted)) show(target, 4000);
+    if (target instanceof HTMLVideoElement && isLarge(target.getBoundingClientRect()) && isMedia(target) && !target.loop && !(target.autoplay && target.muted)) show(target, isCovered(target) ? 0 : 4000);
   }, true);
 
   addEventListener('pointerdown', event => { if (menu && !event.composedPath().includes(ui.host)) closeMenu(); }, { capture: true, passive: true });

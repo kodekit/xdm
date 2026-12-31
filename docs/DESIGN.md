@@ -60,7 +60,8 @@ Not goals: getting around copy protection, sign-ins or robot checks.
    and marks of the file are the same, the download goes on where it was.
 
 A page that plays a single file is also given to yt-dlp, and the list grows if it knows more qualities of the same length.
-Advertisements of Google's player lie in a frame of their own; on known sites the button there means the page around it.
+Advertisements of Google's player lie in a frame of their own; on known sites the button there means the page around it. If such a
+frame only covers the video, the script in it tells the page where the pointer is, since the page hears nothing of it.
 
 If yt-dlp fails on a site it should know, the streams the tab has loaded are offered instead.
 
