@@ -3,24 +3,32 @@ on: { push: { branches: ['claude/project-thread-8j3yoi'] } }
 permissions: { contents: read }
 jobs:
   iq:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          pip install -q 'yt-dlp[default,curl-cffi]'; mkdir -p shim real out; ln -s $PWD/Tests/phantom.js shim/phantomjs
-          curl -sL https://github.com/Medium/phantomjs/releases/download/v2.1.1/phantomjs-2.1.1-linux-x86_64.tar.bz2 | tar xj -C real --strip-components=2 --wildcards '*/bin/phantomjs'; ls -la real shim
-          export OPENSSL_CONF=/dev/null
-          curl -s https://www.iq.com/ -o out/home.html; grep -oE '/play/[A-Za-z0-9%-]+' out/home.html | sort -u | head -5 | tee out/links
-          for u in https://www.iq.com/play/one-piece-episode-1000-1ma1i6ferf4 $(sed 's|^|https://www.iq.com|' out/links | head -2); do
-            for p in shim real; do echo "=== $p $u"; ( time PATH=$PWD/$p:$PATH yt-dlp -F "$u" 2>&1 | tail -25 ) 2>&1 | cut -c1-300; done; done
-          python - <<'P'
-          import yt_dlp
-          from yt_dlp.extractor.iqiyi import IqIE
-          ie=IqIE(yt_dlp.YoutubeDL({})); u='https://www.iq.com/play/one-piece-episode-1000-1ma1i6ferf4'
-          w=ie._download_webpage(u,'x'); open('out/cmd5x.js','w').write(ie._extract_cmd5x_function(w,'x'))
-          P
+      - run: scripts/build-app.sh
+      - name: Pages
+        env:
+          XDM_APP: ${{ github.workspace }}/build/XDM.app/Contents/MacOS/XDM
+          XDM_BIN: ${{ github.workspace }}/build/XDM.app/Contents/Helpers
+          XDM_FFMPEG: ${{ github.workspace }}/build/XDM.app/Contents/Helpers/ffmpeg
+          XDM_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          PLAYWRIGHT: /tmp/playwright/node_modules/playwright-core
+          SHOTS: ${{ github.workspace }}/build/shots
+          XDM_HOME: /tmp/xh
         shell: bash {0}
+        run: |
+          H=$XDM_BIN/xdm; mkdir -p build/shots /tmp/xh /tmp/o; ls -la $XDM_BIN; $XDM_BIN/phantomjs -v
+          curl -s https://www.iq.com/ | grep -oE '/play/[A-Za-z0-9%-]+-episode-[0-9]+-[a-z0-9]+' | sort -u | head -4 | sed 's|^|https://www.iq.com|' > /tmp/links; echo https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4 >> /tmp/links
+          for u in $(cat /tmp/links); do echo "=== $u"; time $H look "$u" 2>&1 | head -12; done
+          U=https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4
+          echo "=== get"; time $H get "$U" --quality 360 -o /tmp/o; ls -la /tmp/o; for f in /tmp/o/*.mp4; do $XDM_BIN/ffprobe -v error -show_entries format=duration:stream=codec_name,width,height "$f"; done
+          scripts/vm-icons.sh; npm install --silent --prefix /tmp/playwright playwright-core
+          sed -i.bak "s/args: process.env.HTTPS_PROXY.*: \[\] /args: ['--force-device-scale-factor=2'] /" Tests/e2e/live.js
+          REST=1 node Tests/e2e/live.js iq "$U" 360p
+          REST=1 node Tests/e2e/live.js spring https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye 720p
+          true
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: iq, path: out }
+        with: { name: live, path: build/shots }

@@ -70,8 +70,10 @@ Monitor counts it (physical footprint), with small programs written for the purp
   seconds, gallery-dl in 0.2.
 - **Two tools are enough.** yt-dlp knows the most sites and all their formats, gallery-dl pictures and whole profiles. Version 2
   also had Lux and you-get. By December 2026 both failed on YouTube, so version 3 is without them.
-- **iq.com** and a few others need PhantomJS, a browser without windows that ended in 2018. It runs the code of websites and nobody
-  mends its holes any more, so version 3 is without it.
+- **iq.com** and a few others sign their requests in JavaScript that expects a browser, for which yt-dlp calls PhantomJS. That
+  ended in 2018 and nobody mends its holes any more. `xdm-js` stands in for it under the name `phantomjs`: a page without
+  drawing or network, in a JavaScript context of its own. *Measured*: iq.com's code gives the same signatures there as in
+  PhantomJS. It gives wrong ones on purpose if, for example, `navigator` has properties of its own.
 - **yt-dlp without a JavaScript engine** warns and then finds hardly any formats on YouTube. By itself it only looks for Deno.
   Version 2 named `xdm-js` to it for the button but not for typed commands, which therefore failed.
 - **gallery-dl 1.32** cannot do `--resolve-json` line by line if a page queues others: the jobs for those have no output

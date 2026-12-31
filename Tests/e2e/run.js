@@ -470,8 +470,8 @@ const tests = {
       return execFileSync(program, ['--ssl-protocol=any', file('script')], { encoding: 'utf8', stdio: 'pipe', timeout: 20_000 }).trim();
     };
     assert.equal(execFileSync(program, ['-v'], { encoding: 'utf8' }).trim(), '2.1.1');
-    assert.equal(run('<!DOCTYPE html>', `console.log(page.evaluate(function (n) { return [navigator.userAgent, document.cookie, location.hostname, btoa('ab'), atob('YWI='), n, typeof fs, typeof require].join('|'); }, 7))`),
-      'Mozilla/5.0 Test|lang=en|www.iq.com|YWI=|ab|7|undefined|undefined');
+    assert.equal(run('<!DOCTYPE html>', `console.log(page.evaluate(function (n) { return [navigator.userAgent, document.cookie, location.hostname, btoa('ab'), atob('YWI='), n, typeof fs, typeof require, Object.keys(navigator).length].join('|'); }, 7))`),
+      'Mozilla/5.0 Test|lang=en|www.iq.com|YWI=|ab|7|undefined|undefined|0');
     run(`<script type="text/javascript">function go() { document.cookie = "KEY=" + 6 * 7 + "; path=/"; document.location.reload(true); }</script><body onload="go()">`, '');
     assert.equal(JSON.parse(fs.readFileSync(file('cookies'), 'utf8')).find(c => c.name === 'KEY').value, '42');
     assert.throws(() => run('', `console.log(page.evaluate(function () { return missing.thing; }))`), /missing/);
@@ -491,6 +491,7 @@ const tests = {
       ['https://www.facebook.com/', '<div data-video-id="123"><div>VIDEO</div></div>', 'https://www.facebook.com/watch/?v=123'],
       ['https://www.facebook.com/somepage', near('/somepage/videos/456/'), 'https://www.facebook.com/somepage/videos/456/'],
       ['https://www.facebook.com/share/r/AbC1/', 'VIDEO', 'https://www.facebook.com/share/r/AbC1/'],
+      ['https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us', 'VIDEO', 'https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us'],
       ['https://x.com/home', near('/someone/status/42/analytics'), 'https://x.com/someone/status/42'],
       ['https://x.com/someone/status/43/video/1', 'VIDEO', 'https://x.com/someone/status/43/video/1'],
       ['https://www.tiktok.com/foryou', '<div id="xgwrapper-0-7234567"><div>VIDEO</div></div>', 'https://www.tiktok.com/@/video/7234567'],

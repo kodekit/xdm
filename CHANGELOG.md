@@ -1,5 +1,14 @@
 # Changes
 
+## 3.0.1
+
+- **Fixed**: iq.com and the few other sites for which yt-dlp wants PhantomJS. XDM's own small JavaScript helper answers in its
+  place, so nothing has to be installed.
+- **Changed**: the button on videos always says *Download* and keeps its width. The qualities are fetched as soon as the pointer
+  rests on a video, so that the list is there when you click.
+
+After updating, click the round arrow on XDM's card in `chrome://extensions` once.
+
 ## 3.0.0
 
 - **Photos**: a button on photos on the sites gallery-dl knows, and a *Photos* tab in the toolbar popup for whole pages. It can be

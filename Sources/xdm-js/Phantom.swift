@@ -69,7 +69,7 @@ enum Phantom {
       const location = { href: url, protocol, host, hostname: host.replace(/:\d+$/, ''), port: /:(\d+)$/.exec(host)?.[1] ?? '', pathname: path || '/', search, hash,
         origin: `${protocol}//${host}`, reload: nothing, replace: nothing, assign: nothing, toString: () => url };
       const element = name => ({
-        tagName: name.toUpperCase(), nodeName: name.toUpperCase(), nodeType: 1, style: {}, children: [], childNodes: [], attributes: {}, innerHTML: '', src: '',
+        tagName: name.toUpperCase(), nodeName: name.toUpperCase(), nodeType: 1, style: {}, children: [], childNodes: [], attributes: {}, innerHTML: '', src: '', clientWidth: 1440, clientHeight: 800,
         appendChild: child => child, removeChild: child => child, insertBefore: child => child, remove: nothing, addEventListener: nothing, removeEventListener: nothing,
         getElementsByTagName: () => [], querySelector: () => null, querySelectorAll: () => [], getContext: () => null,
         setAttribute(key, value) { this.attributes[key] = String(value); }, getAttribute(key) { return this.attributes[key] ?? null; },
@@ -77,7 +77,7 @@ enum Phantom {
       const store = () => { const kept = new Map(); return { getItem: k => kept.get(String(k)) ?? null, setItem: (k, v) => { kept.set(String(k), String(v)); }, removeItem: k => { kept.delete(String(k)); }, clear: () => kept.clear() }; };
       const [documentElement, head, body] = ['html', 'head', 'body'].map(element);
       const document = {
-        documentElement, head, body, location, URL: url, domain: location.hostname, title: '', referrer: '', readyState: 'complete', characterSet: 'UTF-8', charset: 'UTF-8', hidden: false,
+        documentElement, head, body, location, doctype: { name: 'html' }, URL: url, domain: location.hostname, title: '', referrer: '', readyState: 'complete', characterSet: 'UTF-8', charset: 'UTF-8', hidden: false,
         get cookie() { return [...jar].map(pair => pair.join('=')).join('; '); },
         set cookie(text) {
           const pair = String(text).split(';')[0], cut = pair.indexOf('=');
@@ -91,12 +91,14 @@ enum Phantom {
         getElementById: () => null, getElementsByTagName: name => ({ html: [documentElement], head: [head], body: [body] })[String(name).toLowerCase()] ?? [],
         getElementsByClassName: () => [], querySelector: () => null, querySelectorAll: () => [],
       };
+      // iq.com signs wrongly on purpose if this does not look like a browser. There these objects have nothing of their own.
+      const inherited = values => Object.create(values);
       const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
       Object.assign(globalThis, {
         window: globalThis, self: globalThis, top: globalThis, parent: globalThis, document, location,
-        navigator: { userAgent: agent, appVersion: agent.replace(/^Mozilla\//, ''), appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', vendor: '', platform: 'MacIntel', language: 'en-US', languages: ['en-US'], cookieEnabled: true, onLine: true, plugins: [], mimeTypes: [], javaEnabled: () => false },
-        screen: { width: 1440, height: 900, availWidth: 1440, availHeight: 875, colorDepth: 24, pixelDepth: 24 },
-        innerWidth: 1440, innerHeight: 800, outerWidth: 1440, outerHeight: 875, devicePixelRatio: 1, history: { length: 1 }, localStorage: store(), sessionStorage: store(),
+        navigator: inherited({ userAgent: agent, appVersion: agent.replace(/^Mozilla\//, ''), appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', vendor: '', platform: 'MacIntel', language: 'en-US', languages: ['en-US'], cookieEnabled: true, onLine: true, plugins: [], mimeTypes: [], javaEnabled: () => false }),
+        screen: inherited({ width: 1440, height: 900, availWidth: 1440, availHeight: 875, colorDepth: 24, pixelDepth: 24 }),
+        innerWidth: 1440, innerHeight: 800, outerWidth: 1440, outerHeight: 875, devicePixelRatio: 1, history: inherited({ length: 1 }), localStorage: store(), sessionStorage: store(),
         console: { log: nothing, info: nothing, debug: nothing, warn: nothing, error: nothing },
         addEventListener: nothing, removeEventListener: nothing, alert: nothing, setInterval: () => 0, clearInterval: nothing, clearTimeout: nothing,
         setTimeout: run => waiting.push(typeof run === 'function' ? run : () => (0, eval)(String(run))),
