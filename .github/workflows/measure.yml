@@ -1,13 +1,16 @@
 name: Measure (to be removed)
 on: { push: { branches: ['claude/project-thread-8j3yoi'] } }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 jobs:
   iq:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: scripts/build-app.sh
+      - uses: actions/download-artifact@v7
+        with: { name: XDM, path: dl, run-id: 52895256321, github-token: '${{ github.token }}' }
+      - run: |
+          mkdir -p build; hdiutil attach -nobrowse -mountpoint /tmp/dmg "$(find dl -name '*.dmg' | head -1)"; cp -R /tmp/dmg/XDM.app build/; codesign --verify --deep --strict build/XDM.app
       - name: Pages
         env:
           XDM_APP: ${{ github.workspace }}/build/XDM.app/Contents/MacOS/XDM
