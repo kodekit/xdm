@@ -7,10 +7,9 @@ final class Front: NSObject, NSApplicationDelegate {
     private let model = Model.shared
     private let list = ListController()
     private lazy var window = MainWindow(list: list)
-    private lazy var settings = SettingsWindow()
     private lazy var commands = CommandWindow()
     private var hasCommands = false
-    private var adding: AddWindow?
+    private var adding: AddWindow?, grabbing: GrabWindow?
     private var properties: [UUID: PropertiesWindow] = [:]
     private var shownActive = 0
     private var hasExplained = false
@@ -20,9 +19,17 @@ final class Front: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        (list.onAdd, list.onSetUpBrowser) = ({ [weak self] in self?.show(.add($0)) }, { [weak self] in self?.show(.settings(.browser)) })
+        (list.onAdd, list.onSetUpBrowser) = ({ [weak self] in self?.showAdding($0, $1) }, { [weak self] in self?.show(.settings(.browser)) })
         list.onProperties = { [weak self] in self?.showProperties($0, editsLink: $1) }
-        NSApp.mainMenu = MainMenu.make(list, show: { [weak self] in self?.show($0) }, runCommand: { [weak self] in self?.showCommands() })
+        NSApp.mainMenu = MainMenu.make(list, show: { [weak self] in self?.show($0) }, turn: { [weak self] page in
+            guard let self else { return }
+            present(window)
+            window.show(page)
+        }, toggle: { [weak self] in self?.window.toggle($0) }, search: { [weak self] in self?.window.focusSearch() }, batch: { [weak self] in self?.showAdding("", nil, isBatch: true) },
+        grab: { [weak self] in self?.showGrabber() }, runCommand: { [weak self] in self?.showCommands() })
+        window.onBatch = { [weak self] in self?.showAdding("", nil, isBatch: true) }
+        window.onGrab = { [weak self] in self?.showGrabber() }
+        window.onCommand = { [weak self] in self?.showCommands() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -42,15 +49,26 @@ final class Front: NSObject, NSApplicationDelegate {
     private func show(_ screen: Screen) {
         switch screen {
         case .list: present(window)
-        case .add(let text):
-            if let adding, adding.window?.isVisible == true { adding.append(text) } else { adding = AddWindow(text) }
-            present(adding!)
+        case .add(let text): showAdding(text, nil)
         case .settings(let page):
-            settings.select(page)
-            present(settings)
+            present(window)
+            window.showSettings(page)
         case .quit: return isAsking ? NSApp.activate(ignoringOtherApps: true) : NSApp.leave() // leaving once more would close the question
         }
         if BrowserSetup.isInTemporaryPlace, !hasExplained { explainTemporaryPlace() }
+    }
+
+    private func showAdding(_ text: String, _ tool: Tool?, isBatch: Bool = false) {
+        if let adding, adding.window?.isVisible == true, tool == nil, !isBatch { adding.append(text) } else {
+            adding?.close()
+            adding = AddWindow(text, tool: tool, isBatch: isBatch)
+        }
+        present(adding!)
+    }
+
+    private func showGrabber() {
+        if grabbing?.window?.isVisible != true { grabbing = GrabWindow("") }
+        present(grabbing!)
     }
 
     private func showProperties(_ items: [Item], editsLink: Bool) {

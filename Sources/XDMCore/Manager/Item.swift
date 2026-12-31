@@ -49,6 +49,12 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     public var file: URL?
     public var added = Date()
     public var finished: Date?
+    /// Nil is the main one.
+    public var queue: UUID?
+    /// Set by the user. Otherwise the name of the file decides.
+    public var kind: Category?
+    /// When it was moved to the front of its queue.
+    var preferred: Date?
 
     /// See `Lookup.isStream`.
     var isStream: Bool?
@@ -64,7 +70,7 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, url, source, title, folder, name, page, playlistIndex, quality, thumbnail, tool, options = "ytdlpOptions"
-        case state, error, errorKind, note, received, total, isLive, resumable, file, added, finished, isStream, depth, awaitsLink, context, token, parts
+        case state, error, errorKind, note, received, total, isLive, resumable, file, added, finished, queue, kind, preferred, isStream, depth, awaitsLink, context, token, parts
     }
 
     public init(url: URL, source: Source = .file, title: String? = nil, folder: URL, context: HTTPContext = HTTPContext()) {
@@ -94,6 +100,7 @@ public struct Item: Codable, Equatable, Identifiable, Sendable {
     static func placeholder(for url: URL) -> String { "\(url.host ?? "")\(url.path)" }
 
     public var category: Category {
+        if let kind { return kind }
         if case .media(let want) = source, want.kind == .all || file == nil { return want.kind == .video ? .video : [.file, .all].contains(want.kind) ? .pictures : .music }
         if let file { return Category(filename: file.lastPathComponent) }
         return Category(filename: name ?? title)
@@ -152,6 +159,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Applied whenever the tool is used, which then does the whole download itself.
     public var options: [Tool: String] = [:]
     public var showsNotifications = true
+    /// The main one is always the first.
+    public var queues = [DownloadQueue.main]
 
     public init() {}
 
@@ -171,6 +180,8 @@ public struct Settings: Codable, Equatable, Sendable {
         // By name, because version 2 had tools that are gone.
         for (name, line) in (try? c.decodeIfPresent([String: String].self, forKey: .options)) ?? [:] { if let tool = Tool(rawValue: name) { options[tool] = line } }
         read(.showsNotifications, &showsNotifications)
+        read(.queues, &queues)
+        if queues.first?.id != DownloadQueue.main.id { queues = [.main] + queues.filter { $0.id != DownloadQueue.main.id } }
         // Up to 1.0 there was only yt-dlp.
         if let old = try? decoder.container(keyedBy: Before.self) {
             updatesTools = (try? old.decode(Bool.self, forKey: .updatesYTDLP)) ?? updatesTools

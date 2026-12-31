@@ -66,7 +66,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(NSMenuItem("Add Download…") { show(.add("")) })
         menu.addItem(.separator())
         let isWaiting = snapshot.items.contains { [.paused, .failed].contains($0.state) }, isRunning = snapshot.items.contains { $0.state.isActive || $0.state == .queued }
-        let resume = NSMenuItem("Resume All") { order { manager in await manager.resume(manager.snapshot.items.reversed().map(\.id)) } }
+        let resume = NSMenuItem("Resume All") { order { manager in await manager.resume(manager.snapshot.items.reversed().filter { [.paused, .failed].contains($0.state) }.map(\.id)) } }
         let pause = NSMenuItem("Pause All") { order { manager in await manager.pause(manager.snapshot.items.map(\.id)) } }
         menu.autoenablesItems = false
         (resume.isEnabled, pause.isEnabled) = (isWaiting, isRunning)

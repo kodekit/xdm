@@ -10,14 +10,14 @@ final class SegmentBar: NSView {
         var isVague = false
     }
     private var look = Look() { didSet { if look != oldValue { needsDisplay = true } } }
-    var isOnAccent = false { didSet { if isOnAccent != oldValue { needsDisplay = true } } }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 6) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 5) }
 
     func show(_ item: Item, _ activity: Activity?) {
         var new = Look()
         switch item.state {
-        case .paused, .queued: new.tint = .tertiaryLabelColor
+        case .paused: new.tint = .systemOrange
+        case .queued: new.tint = .tertiaryLabelColor
         case .failed: new.tint = .systemRed
         case .finishing: new.tint = .systemGreen
         default: break
@@ -35,9 +35,9 @@ final class SegmentBar: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2, tint = isOnAccent ? NSColor.white : look.tint
+        let radius = bounds.height / 2, tint = look.tint
         let track = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        (isOnAccent ? NSColor.white.withAlphaComponent(0.3) : NSColor.quaternaryLabelColor).setFill()
+        NSColor.quaternaryLabelColor.setFill()
         track.fill()
         NSGraphicsContext.saveGraphicsState()
         track.addClip()

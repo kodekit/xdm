@@ -17,13 +17,18 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     private var found: (link: URL, tool: Tool?, options: String, what: Found)?
     private var looking: Task<Void, Never>?
 
-    init(_ links: String) {
+    private let queue = NSPopUpButton()
+    private let isBatch: Bool
+
+    /// - Parameter isBatch: starts with room for many links.
+    init(_ links: String, tool: Tool? = nil, isBatch: Bool = false) {
+        self.isBatch = isBatch
         let scroll = NSTextView.scrollableTextView()
         text = scroll.documentView as! NSTextView
         folder = FolderChooser(Model.shared.settings.folder)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 240), styleMask: [.titled, .closable], backing: .buffered, defer: true)
         super.init(window: window)
-        window.title = "Add Download"
+        window.title = isBatch ? "Batch Download" : "New Download"
         window.isReleasedWhenClosed = false
 
         text.isRichText = false
@@ -55,7 +60,8 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         let cancel = NSButton(title: "Cancel", target: nil, action: nil).whenUsed { [weak self] in self?.close() }
         cancel.keyEquivalent = "\u{1B}"
 
-        tools.selectedSegment = 0
+        tools.selectedSegment = tool.flatMap { Tool.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        queue.addItems(withTitles: model.settings.queues.map(\.name))
         tools.segmentDistribution = .fillProportionally
         tools.setAccessibilityLabel("Read by")
         tools.setToolTip("XDM reads files and streams by itself and leaves web pages to yt-dlp", forSegment: 0)
@@ -72,6 +78,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
             [NSTextField(labelWithString: "Read by:"), tools],
             [NSTextField(labelWithString: "Quality:"), quality],
             [NSTextField(labelWithString: "Save to:"), folder],
+            [NSTextField(labelWithString: "Queue:"), queue],
             [NSGridCell.emptyContentView, advanced],
             [NSGridCell.emptyContentView, options],
             [NSGridCell.emptyContentView, hint],
@@ -82,15 +89,16 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         grid.column(at: 0).xPlacement = .trailing
         grid.row(at: 0).rowAlignment = .none
         grid.cell(atColumnIndex: 0, rowIndex: 0).yPlacement = .top
-        for row in [2, 4, 5] { grid.row(at: row).center() }
+        grid.row(at: 5).isHidden = model.settings.queues.count < 2
+        for row in [2, 4, 6] { grid.row(at: row).center() }
 
-        let buttons = NSStackView(views: [later, NSView(), cancel, start]), box = NSView()
+        let buttons = NSStackView(views: [later] + (isBatch ? [NSButton(title: "Open Text File…", target: nil, action: nil).whenUsed { [weak self] in self?.openFile() }] : []) + [NSView(), cancel, start]), box = NSView()
         for view in [grid!, buttons] {
             view.translatesAutoresizingMaskIntoConstraints = false
             box.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            scroll.widthAnchor.constraint(equalToConstant: 420), scroll.heightAnchor.constraint(equalToConstant: 62),
+            scroll.widthAnchor.constraint(equalToConstant: 420), scroll.heightAnchor.constraint(equalToConstant: isBatch ? 150 : 62),
             status.widthAnchor.constraint(lessThanOrEqualToConstant: 390), status.heightAnchor.constraint(greaterThanOrEqualToConstant: 16),
             tools.widthAnchor.constraint(equalTo: scroll.widthAnchor), quality.widthAnchor.constraint(equalTo: scroll.widthAnchor), folder.widthAnchor.constraint(equalTo: scroll.widthAnchor), options.widthAnchor.constraint(equalTo: scroll.widthAnchor),
             grid.topAnchor.constraint(equalTo: box.topAnchor, constant: 20), grid.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 20),
@@ -116,7 +124,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     }
 
     private func showOptions() {
-        for row in 6...7 { grid.row(at: row).isHidden = more.state == .off }
+        for row in 7...8 { grid.row(at: row).isHidden = more.state == .off }
         let tool = tool ?? .ytdlp
         optionsLabel.stringValue = "Options for \(tool.name)"
         options.placeholderString = tool.sample
@@ -130,6 +138,13 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         content.layoutSubtreeIfNeeded()
         let size = window.frameRect(forContentRect: NSRect(origin: .zero, size: content.fittingSize)).size
         window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+    }
+
+    private func openFile() {
+        let panel = NSOpenPanel()
+        guard panel.runModal() == .OK, let file = panel.url, let content = try? String(contentsOf: file, encoding: .utf8) else { return }
+        text.string = content
+        changed()
     }
 
     // MARK: Looking
@@ -158,7 +173,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     }
 
     private func changed() {
-        let new = Links.find(in: text.string)
+        let new = Links.find(in: Links.expand(text.string))
         (start.isEnabled, later.isEnabled) = (!new.isEmpty, !new.isEmpty)
         guard new != links || new.isEmpty else { return }
         links = new
@@ -167,7 +182,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
         spin(false)
         fillQualities()
         switch new.count {
-        case 0: say(text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Paste one or more links." : "There is no web address in this text.")
+        case 0: say(text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (isBatch ? "One link in each line. photo[01-20].jpg stands for twenty of them, part[a-f].zip for six." : "Paste one or more links.") : "There is no web address in this text.")
         case 1: look(at: new[0])
         default: say("\(new.count) links. The quality applies to all of them, or the closest one there is.")
         }
@@ -266,6 +281,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
     private func add(starting: Bool) {
         guard !links.isEmpty else { return NSSound.beep() }
         let want = quality.selectedItem?.representedObject as? Want ?? Want(), extra = extra, tool = tool, folder = folder.folder
+        let queues = model.settings.queues, place = queue.indexOfSelectedItem
         let items = links.map { link -> Item in
             var item = Item(url: link, source: .link(want), folder: folder)
             if let found, found.link == link, found.tool == tool, found.options == extra {
@@ -276,6 +292,7 @@ final class AddWindow: NSWindowController, NSTextViewDelegate {
             }
             if item.source != .file { item.tool = tool }
             item.options = extra.isEmpty ? nil : extra
+            item.queue = place > 0 && queues.indices.contains(place) ? queues[place].id : nil
             return item
         }
         model.send(.add(items, start: starting))

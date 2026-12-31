@@ -2,33 +2,39 @@ import AppKit
 import ServiceManagement
 import XDMCore
 
+/// The settings, one part at a time.
 @MainActor
-final class SettingsWindow: NSWindowController {
-    private let tabs: NSTabViewController
+final class SettingsPage: NSViewController {
+    private static let parts: [(title: String, symbol: String, page: Screen.Page)] = [
+        ("General", "gearshape", .general), ("Downloads", "arrow.down.circle", .downloads), ("Tools", "wrench.and.screwdriver", .tools), ("Sign-ins", "person.badge.key", .signIns), ("Browser", "globe", .browser)]
+    private let tabs = TabBar(parts.map { ($0.title, $0.symbol) }, height: 32, size: 12, label: "Settings"), box = NSView()
+    private var panes: [Int: Pane] = [:]
+    private var shown: Pane?
 
-    init() {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        let panes: [(String, String, Pane)] = [("General", "gearshape", GeneralPane()), ("Downloads", "arrow.down.circle", DownloadsPane()), ("Tools", "wrench.and.screwdriver", ToolsPane()),
-                                               ("Sign-ins", "person.badge.key", SignInsPane()), ("Browser", "globe", BrowserPane())]
-        for (title, symbol, pane) in panes {
-            pane.title = title
-            let item = NSTabViewItem(viewController: pane)
-            item.label = title
-            item.image = .symbol(symbol, title)
-            tabs.addTabViewItem(item)
-        }
-        self.tabs = tabs
-        let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable]
-        window.toolbarStyle = .preference
-        window.isReleasedWhenClosed = false
-        window.center()
-        super.init(window: window)
+    override func loadView() {
+        view = NSView()
+        for part in [tabs, box] { part.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(part) }
+        NSLayoutConstraint.activate([
+            tabs.topAnchor.constraint(equalTo: view.topAnchor, constant: 6), tabs.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            box.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 4), box.leadingAnchor.constraint(equalTo: view.leadingAnchor), box.trailingAnchor.constraint(equalTo: view.trailingAnchor), box.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        tabs.onChoose = { [weak self] in self?.show($0) }
+        show(tabs.chosen)
     }
-    required init?(coder: NSCoder) { fatalError("not used") }
 
-    func select(_ page: Screen.Page) { tabs.selectedTabViewItemIndex = [.general, .downloads, .tools, .signIns, .browser].firstIndex(of: page) ?? 0 }
+    func choose(_ page: Screen.Page) { tabs.choose(Self.parts.firstIndex { $0.page == page } ?? 0) }
+
+    private func show(_ n: Int) {
+        guard isViewLoaded else { return }
+        let pane = panes[n] ?? [GeneralPane.init, DownloadsPane.init, ToolsPane.init, SignInsPane.init, BrowserPane.init][n]()
+        guard pane !== shown else { return }
+        panes[n] = pane
+        shown?.view.removeFromSuperview()
+        shown?.removeFromParent()
+        addChild(pane)
+        box.fill(with: pane.view)
+        shown = pane
+    }
 }
 
 /// One page of the settings: labels on the left, controls on the right.
@@ -42,6 +48,7 @@ class Pane: NSViewController {
     /// Brings changing texts up to date.
     func refresh() {}
     func row(_ label: String, _ content: NSView) { rows.append([NSTextField(labelWithString: label), content]) }
+    var width: CGFloat { 580 }
 
     override func loadView() {
         build()
@@ -55,8 +62,8 @@ class Pane: NSViewController {
         let box = NSView()
         box.addSubview(grid)
         NSLayoutConstraint.activate([
-            box.widthAnchor.constraint(equalToConstant: 580), grid.centerXAnchor.constraint(equalTo: box.centerXAnchor),
-            grid.widthAnchor.constraint(lessThanOrEqualToConstant: 540),
+            box.widthAnchor.constraint(equalToConstant: width), grid.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+            grid.widthAnchor.constraint(lessThanOrEqualToConstant: width - 40),
             grid.topAnchor.constraint(equalTo: box.topAnchor, constant: 22), grid.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -22),
         ])
         view = box

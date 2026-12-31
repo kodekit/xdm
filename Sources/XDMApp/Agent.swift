@@ -133,7 +133,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         guard isUp, !lostByNetwork.isEmpty else { return }
         let ids = Array(lostByNetwork)
         lostByNetwork = []
-        Task { [manager] in await manager.resume(ids) }
+        Task { [manager] in await manager.resume(ids, isUrgent: false) }
     }
 
     // MARK: Quitting

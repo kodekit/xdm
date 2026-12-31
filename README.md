@@ -12,6 +12,8 @@ A small, native download manager for Intel Macs with macOS 26 Tahoe (runs from m
 - **Streams without a link**: HLS (`.m3u8`, `.ts`), also when the page hides the address, uses it only once or encrypts the pieces.
 - **Parallel downloads**: up to 32 connections per file, several files at a time, speed limit, pause and resume, even after a
   restart, and even if the link has died in the meantime: give it a new one and it goes on where it stopped.
+- **Queues and hours**: queues with their own limits, which download only at night or on weekends if you like.
+- **Many at once**: a list of links, numbered links, or all files a page links to.
 - **Original files first**, as the site has them, without converting. If you want another format, there are 32.
 - **Light**: 6 to 8 MB of memory in the background, also while it downloads.
 
@@ -59,7 +61,7 @@ top puts them into a folder. For everything on a page, such as a profile or a se
 Many of these sites, Instagram among them, want you to be signed in. XDM then uses the sign-in in your browser.
 
 The toolbar icon lists all videos and streams of a page, and the context menu has *Download link with XDM*. In the app, ⌘V adds
-the links you have copied, and *Read by* in the Add window chooses the tool.
+the links you have copied, and *Read by* in the *New Download* window chooses the tool.
 
 XDM offers H.264 first, because it plays everywhere. Above 1080p YouTube has only VP9 and AV1, and so do some videos on
 Facebook. QuickTime Player on an Intel Mac cannot show these; VLC, IINA and Chrome can.
@@ -67,14 +69,38 @@ Facebook. QuickTime Player on an Intel Mac cannot show these; VLC, IINA and Chro
 | Key | |
 | --- | --- |
 | ⌘N, ⌘V | Add a download, add the copied links |
-| Space | Pause or resume |
+| ⌘B, ⌘G | Batch download, Grabber |
+| ⌘1 to ⌘6 | Downloads, Videos, Galleries, Scheduler, Queues, Settings |
+| ⌘F | Search |
+| Space | Pause or start |
 | Return | Open the file |
-| ⌘I, or ⓘ in the row | Properties |
+| ⌘I | Properties: change name, link and folder |
+| ⌃⌘S, ⌃⌘I, ⌃⌘J | Show or hide sidebar, details, speed |
 | ⌘R | Show in Finder |
 | ⌘T | Run a command |
 | ⌫ | Remove from the list |
 
 Closing the last window leaves only the menu bar item, and downloads go on. ⌘Q ends XDM.
+
+### The window
+
+The sidebar narrows the list down to a state, a category or a queue. *Videos* and *Galleries* show what yt-dlp and gallery-dl have
+fetched, with a field for the next link. A click on a column heading sorts, a third one brings back the newest first. The checkboxes
+and the selection are the same thing. The button with the sliders shows and hides the sidebar, the details and the speed; in a
+small window the details and the speed make room for the list by themselves.
+
+### Queues and schedule
+
+*Queues* adds queues and limits how many of their downloads run at once. A right-click on a download, or its details, puts it into
+one. *Scheduler* gives a queue hours and days. Outside of them its downloads wait; those that run are paused at the end and go on the
+next time. **Start** on a download works at any time. XDM has to be running and the Mac awake: it does not wake a sleeping Mac.
+
+### Batch and Grabber
+
+*Batch* takes one link per line, or a text file. `https://example.com/photo[001-120].jpg` stands for 120 links, `part[a-f].zip` for six.
+
+*Grabber* reads one web page and lists the files it links to. It does not run the page's JavaScript and does not follow links to other
+pages. For videos and photos use the tabs of the same name.
 
 ### Properties, and links that have expired
 
