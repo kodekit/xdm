@@ -41,6 +41,12 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 - **Prober** answers "what is behind this link?" once for the menu and once for the download, from the same lookup, which it
   remembers for an hour. That is what makes looking ahead worthwhile.
 - **FormatPicker** puts a few rows a person can choose from on top of the up to a hundred formats a site has.
+- **Queues** are part of the settings; a download only knows the id of its own, and one whose queue is gone belongs to the main one. While
+  a queue has hours the manager looks at the clock every 15 seconds, which survives sleep, a changed clock and a new time zone.
+  Otherwise there is no timer. What the user starts by hand counts for more than the hours.
+- **Journal** appends what happens to a download to a small file of its own, without addresses. Only the window reads it, so the log takes
+  no memory.
+- **Grabber** lists the files in the HTML of one page.
 - **DownloadManager** is the single owner of the list. The windows and the command line only see snapshots of it.
 - **xdm-host** uses nothing but the C library. Chrome keeps one running while the extension talks to the app.
 
@@ -83,6 +89,15 @@ soon refuse whoever asks too often.
 - File names from servers cannot leave the download folder or hide the file.
 - The tools come from their makers' own releases over HTTPS and must match the published checksums. Each has to run once before
   it replaces the previous version. Python runs them without looking at any other Python on the Mac.
+
+## The window
+
+`MainWindow` puts the parts together: `Sidebar`, `TabBar`, the list (`ListController`, with the cells in `Rows.swift`), `Inspector`,
+`ActivityPanel`, and the pages `SchedulerPane`, `QueuesPane` and `SettingsPage`. Details, speed and pages are made when they are first
+shown. `Look.swift` holds what they are made of: layers and system colours, no pictures. The history behind the graph is one number
+for each of the last 180 seconds, taken only while the window is open and something is running.
+
+*New Download* takes one link or many, so the design's extra button *Add URL* would have done the same and was left out.
 
 ## Light
 

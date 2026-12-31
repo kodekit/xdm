@@ -1,5 +1,21 @@
 # Changes
 
+## 4.0.0
+
+- **New window**: buttons for everything common at the top; tabs for downloads, videos, galleries, scheduler, queues and settings; a list
+  with columns that can be sorted; details, connections and log of the chosen download on the right; speed, connections and
+  statistics below; the speed limit at the bottom. The sidebar counts every state and kind. Follows light, dark and the accent colour.
+- **Scheduler**: a queue downloads only at the hours and on the days you choose. Off unless you turn it on.
+- **Queues**: as many as you like, each with its own limit, and *Download Next* for what cannot wait.
+- **Batch**: many links at once, from a text file too, and numbered ones such as `photo[01-20].jpg`.
+- **Grabber**: lists the files a web page links to and downloads the ones you choose.
+- **Log** for each download, and a **category** you can change by hand.
+- **Changed**: the settings are a tab of the window. *Properties* is where name, link and folder are changed.
+- **Changed**: *Start* on a download that waits for its turn or its hours starts it as soon as there is room, whatever the schedule.
+
+Everything version 3 could do is still there. Lists and settings are taken over. After updating, click the round arrow on XDM's card in
+`chrome://extensions` once.
+
 ## 3.0.3
 
 - **Fixed**: the button on a video that lies below a frame of another site, such as an advertisement on iq.com. It did not appear or
