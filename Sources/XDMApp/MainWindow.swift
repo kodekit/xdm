@@ -87,14 +87,16 @@ final class MainWindow: NSWindowController {
 
     // MARK: Building
 
+    private static let sidebarWidth: CGFloat = 200, detailsWidth: CGFloat = 284
+
     private func build(in root: NSView) {
+        (columns.spacing, columns.alignment, columns.distribution) = (10, .top, .fill)
         let top = makeTop(), bottom = makeBottom(), title = makeTitle()
         sidebarCard.fill(with: sidebar)
         centre.fill(with: list.view)
         (middle.orientation, middle.spacing, middle.distribution) = (.vertical, 8, .fill)
         middle.setViews([tabs, centre], in: .top)
         tabs.setContentHuggingPriority(.required, for: .vertical)
-        (columns.spacing, columns.alignment, columns.distribution) = (10, .top, .fill)
         columns.setViews([sidebarCard, middle], in: .leading)
         for view in [title, top, columns, bottom] { view.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(view) }
         NSLayoutConstraint.activate([
@@ -103,7 +105,7 @@ final class MainWindow: NSWindowController {
             columns.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12), columns.leadingAnchor.constraint(equalTo: top.leadingAnchor), columns.trailingAnchor.constraint(equalTo: top.trailingAnchor),
             columns.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -4),
             bottom.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 6), bottom.trailingAnchor.constraint(equalTo: top.trailingAnchor), bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4), bottom.heightAnchor.constraint(equalToConstant: 28),
-            sidebarCard.widthAnchor.constraint(equalToConstant: 200), sidebarCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
+            sidebarCard.widthAnchor.constraint(equalToConstant: Self.sidebarWidth), sidebarCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
             middle.heightAnchor.constraint(equalTo: columns.heightAnchor), centre.widthAnchor.constraint(equalTo: middle.widthAnchor), tabs.widthAnchor.constraint(equalTo: middle.widthAnchor),
         ])
     }
@@ -120,6 +122,7 @@ final class MainWindow: NSWindowController {
         return title
     }
 
+    /// The three parts of the top are as wide as what is below them: sidebar, list and details.
     private func makeTop() -> NSView {
         let new = FlatButton("New Download", "plus", weight: .semibold), more = FlatButton("", "chevron.down", size: 11, weight: .semibold)
         for button in [new, more] { (button.fill, button.contentTintColor) = (.controlAccentColor, .white) }
@@ -127,9 +130,10 @@ final class MainWindow: NSWindowController {
         new.whenUsed { [weak self] in self?.list.addDownload(nil) }
         more.setAccessibilityLabel("More ways to add downloads")
         more.whenUsed { [weak self, weak more] in if let self, let more { addMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.isFlipped ? more.bounds.height + 4 : -4), in: more) } }
-        NSLayoutConstraint.activate([new.widthAnchor.constraint(equalToConstant: 144), new.heightAnchor.constraint(equalToConstant: 36), more.widthAnchor.constraint(equalToConstant: 32), more.heightAnchor.constraint(equalToConstant: 36)])
+        NSLayoutConstraint.activate([new.heightAnchor.constraint(equalToConstant: 36), more.widthAnchor.constraint(equalToConstant: 32), more.heightAnchor.constraint(equalToConstant: 36)])
         let add = NSStackView(views: [new, more])
         add.spacing = 1
+        add.widthAnchor.constraint(equalToConstant: Self.sidebarWidth).isActive = true
 
         func tool(_ title: String, _ symbol: String, _ tip: String, _ color: NSColor? = nil, action: Selector? = nil, _ body: (() -> Void)? = nil) -> NSView {
             let button = FlatButton(title, symbol, size: 11, weight: .medium, symbolSize: 15)
@@ -154,7 +158,7 @@ final class MainWindow: NSWindowController {
             list.search = search.stringValue
             if !page.isList, !search.stringValue.isEmpty { show(.downloads) }
         }
-        let width = search.widthAnchor.constraint(equalToConstant: 260)
+        let width = search.widthAnchor.constraint(equalToConstant: Self.detailsWidth - 36 - 7)
         width.priority = .defaultLow
         NSLayoutConstraint.activate([width, search.widthAnchor.constraint(greaterThanOrEqualToConstant: 110)])
         let options = FlatButton("", "slider.horizontal.3", size: 14)
@@ -165,7 +169,7 @@ final class MainWindow: NSWindowController {
         let space = NSView()
         space.setContentHuggingPriority(.init(1), for: .horizontal)
         let row = NSStackView(views: [
-            add, gap(), tool("Batch", "square.on.square", "Add many links, numbered ones too") { [weak self] in self?.onBatch() },
+            add, tool("Batch", "square.on.square", "Add many links, numbered ones too") { [weak self] in self?.onBatch() },
             tool("Grabber", "viewfinder", "List the files a web page links to") { [weak self] in self?.onGrab() }, gap(),
             tool("Start", "play.fill", "Start the selected downloads", .systemGreen, action: #selector(ListController.resumeSelected(_:))),
             tool("Pause", "pause.fill", "Pause the selected downloads", .systemOrange, action: #selector(ListController.pauseSelected(_:))),
@@ -174,6 +178,7 @@ final class MainWindow: NSWindowController {
             space, search, options,
         ])
         row.spacing = 7
+        row.setCustomSpacing(columns.spacing, after: add)
         return row
     }
 
@@ -302,7 +307,7 @@ final class MainWindow: NSWindowController {
         if sidebarCard.isHidden == hasSidebar { sidebarCard.isHidden = !hasSidebar }
         if hasDetails, inspector.superview == nil {
             columns.addArrangedSubview(inspector)
-            NSLayoutConstraint.activate([inspector.widthAnchor.constraint(equalToConstant: 284), inspector.heightAnchor.constraint(equalTo: columns.heightAnchor)])
+            NSLayoutConstraint.activate([inspector.widthAnchor.constraint(equalToConstant: Self.detailsWidth), inspector.heightAnchor.constraint(equalTo: columns.heightAnchor)])
         }
         if hasDetails || inspector.superview != nil, inspector.isHidden == hasDetails { inspector.isHidden = !hasDetails }
         if hasActivity, activity.superview == nil {

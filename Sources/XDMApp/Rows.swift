@@ -26,7 +26,7 @@ enum Column: String, CaseIterable {
 final class SoftRow: NSTableRowView {
     override var isEmphasized: Bool { get { false } set {} }
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.controlAccentColor.withAlphaComponent(0.17).setFill()
+        NSColor.chosen.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1), xRadius: 6, yRadius: 6).fill()
     }
 }

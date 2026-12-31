@@ -1,5 +1,13 @@
 # Changes
 
+## 4.0.1
+
+- **Changed**: the dark window is the neutral grey of other Mac apps, without a blue or purple tint, and what is chosen is grey with
+  white text.
+- **Fixed**: *New Download* is as wide as the sidebar, the buttons begin where the list begins, and the search field is above the details.
+
+After updating, click the round arrow on XDM's card in `chrome://extensions` once.
+
 ## 4.0.0
 
 - **New window**: buttons for everything common at the top; tabs for downloads, videos, galleries, scheduler, queues and settings; a list
