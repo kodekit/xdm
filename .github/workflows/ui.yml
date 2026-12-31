@@ -11,6 +11,9 @@ jobs:
         with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
       - shell: bash
         run: |
+          set +e
+          swift build --product XDMApp --scratch-path /tmp/dbg > /tmp/build.log 2>&1; R=$?
+          grep -E "error:|warning: |Build" /tmp/build.log | sort -u | head -90; [ $R = 0 ] || exit $R
           swift build -c release --arch x86_64 > /tmp/build.log 2>&1; R=$?
           grep -E "error:|warning: |Build" /tmp/build.log | sort -u | head -90; exit $R
       - run: scripts/build-app.sh | tail -3
