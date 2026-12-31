@@ -26,7 +26,8 @@ jobs:
           curl -s https://www.iq.com/ | grep -oE '/play/[A-Za-z0-9%-]+-episode-[0-9]+-[a-z0-9]+' | sort -u | head -4 | sed 's|^|https://www.iq.com|' > /tmp/links; echo https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4 >> /tmp/links
           scripts/vm-icons.sh; npm install --silent --prefix /tmp/playwright playwright-core
           sed -i.bak "s/args: process.env.HTTPS_PROXY.*: \[\] /args: ['--force-device-scale-factor=2'] /" Tests/e2e/live.js
-          $H look "$U" | head -3
+          U=https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4
+          $H look "$U" | head -4
           REST=1 AD=1 node Tests/e2e/live.js iq "$U" 360p
           REST=1 node Tests/e2e/live.js spring https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye 720p
           true

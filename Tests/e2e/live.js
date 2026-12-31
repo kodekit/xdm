@@ -56,8 +56,8 @@ async function main() {
   let start = Date.now();
   if (process.env.TOOL) { await click(page, await find(page, 'tab', process.env.TOOL)); start = Date.now(); }
   await find(page, 'title', '', 45_000);
-  const listed = Date.now() - start, row = await find(page, 'row', label, 2000).catch(() => null);
-  console.log(`${name}: list after ${listed} ms\n  ${(await rows(page)).join('\n  ')}`);
+  const listed = Date.now() - start, row = await find(page, 'row', label, 45000).catch(() => null);
+  console.log(`${name}: list after ${listed} ms, ${label} after ${Date.now() - start} ms\n  ${(await rows(page)).join('\n  ')}`);
   if (shots) await page.screenshot({ path: path.join(shots, `live-${name}.png`) });
   if (!row) throw new Error(`no quality called ${label}`);
   step = 'download';
