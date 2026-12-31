@@ -141,8 +141,8 @@ final class ListController: NSViewController {
     }
 
     private func sorted(_ items: [Item], _ order: NSSortDescriptor) -> [Item] {
-        func text(_ key: (Item) -> String) -> (Item, Item) -> ComparisonResult { { key($0).localizedStandardCompare(key($1)) } }
-        func number(_ key: (Item) -> Int64) -> (Item, Item) -> ComparisonResult { { key($0) < key($1) ? .orderedAscending : key($0) > key($1) ? .orderedDescending : .orderedSame } }
+        func text(_ key: @escaping (Item) -> String) -> (Item, Item) -> ComparisonResult { { key($0).localizedStandardCompare(key($1)) } }
+        func number(_ key: @escaping (Item) -> Int64) -> (Item, Item) -> ComparisonResult { { key($0) < key($1) ? .orderedAscending : key($0) > key($1) ? .orderedDescending : .orderedSame } }
         let states: [Item.State] = [.downloading, .finishing, .looking, .queued, .paused, .failed, .completed]
         let compare: (Item, Item) -> ComparisonResult
         switch Column(rawValue: order.key ?? "") {
