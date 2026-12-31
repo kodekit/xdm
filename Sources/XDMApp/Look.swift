@@ -1,18 +1,19 @@
 import AppKit
 import XDMCore
 
-// The look of version 4: translucent cards with tight corners on a lightly tinted window. Everything is drawn by layers and
+// The look of version 4: cards with tight corners, on a lightly tinted window when it is light and on plain grey when it is dark. Everything is drawn by layers and
 // system colours, so it follows light and dark, the accent colour and Reduce Transparency without any pictures.
 
 extension NSColor {
     static func adaptive(_ light: NSColor, _ dark: NSColor) -> NSColor {
         NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
     }
-    static let card = adaptive(.white.withAlphaComponent(0.62), .white.withAlphaComponent(0.06))
+    static let card = adaptive(.white.withAlphaComponent(0.62), .white.withAlphaComponent(0.05))
     static let button = adaptive(.white.withAlphaComponent(0.85), .white.withAlphaComponent(0.1))
     static let line = adaptive(.black.withAlphaComponent(0.09), .white.withAlphaComponent(0.1))
-    /// The accent colour as text: lighter on a dark window, where it would be hard to read.
-    static let chosenText = adaptive(.controlAccentColor, .controlAccentColor.blended(withFraction: 0.5, of: .white) ?? .white)
+    /// What is chosen: tinted when it is light. When it is dark, macOS uses grey with white text.
+    static let chosen = adaptive(.controlAccentColor.withAlphaComponent(0.15), .white.withAlphaComponent(0.14))
+    static let chosenText = adaptive(.controlAccentColor, .white)
 }
 
 /// A box with the corners and the border that everything here has.
@@ -35,7 +36,8 @@ class Card: NSView {
     }
 }
 
-/// What lies behind the cards: the desktop, blurred, with a breath of colour.
+/// What lies behind the cards: the desktop, blurred, with a breath of colour. In the dark it is the plain grey of any Mac window,
+/// because the colours of the desktop would shine through.
 @MainActor
 final class Backdrop: NSVisualEffectView {
     private let colours = CAGradientLayer()
@@ -56,9 +58,10 @@ final class Backdrop: NSVisualEffectView {
         paint()
     }
     private func paint() {
-        let strength = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.13 : 0.2
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            colours.colors = [NSColor.systemBlue, .systemIndigo, .systemPurple, .systemPink].map { $0.withAlphaComponent(strength).cgColor }
+            colours.colors = isDark ? nil : [NSColor.systemBlue, .systemIndigo, .systemPurple, .systemPink].map { $0.withAlphaComponent(0.2).cgColor }
+            colours.backgroundColor = isDark ? NSColor.windowBackgroundColor.cgColor : nil
         }
     }
 }
@@ -143,7 +146,7 @@ final class TabBar: Card {
     private final class Tab: FlatButton {
         var isChosen = false {
             didSet {
-                fill = isChosen ? .controlAccentColor.withAlphaComponent(0.13) : nil
+                fill = isChosen ? .chosen : nil
                 contentTintColor = isChosen ? .chosenText : .labelColor
                 setAccessibilityValue(isChosen)
             }

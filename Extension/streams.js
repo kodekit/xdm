@@ -21,7 +21,7 @@ async function change(tab, edit) {
   chrome.storage.session.set({ [`tab${tab}`]: list }).catch(() => {});
   // On sites that yt-dlp reads, the number of streams says nothing about the number of videos.
   const { url } = await chrome.tabs.get(tab).catch(() => ({}));
-  const count = XDMSites.isKnown(url) ? 0 : visible(list).length;
+  const count = XDMSites.isKnown(url) ? 0 : visible(list).filter(e => !e.isHint).length;
   chrome.action.setBadgeText({ tabId: tab, text: count ? String(count) : '' }).catch(() => {});
 }
 
@@ -38,11 +38,17 @@ export function forget(tab) {
   chrome.storage.session.remove(`tab${tab}`).catch(() => {});
 }
 
-/** Adds what the script inside the page noticed (see hook.js). */
-export function noticed(tab, document, { url, children }) {
+/** Adds what the script inside the page noticed (see hook.js). A hint is a playlist that was named, but not loaded so far. */
+export function noticed(tab, document, { url, children, isHint }) {
   return change(tab, list => {
     const known = list.find(e => e.url === url);
-    if (known) {
+    if (isHint) {
+      const hints = list.filter(e => e.isHint);
+      if (known) return false;
+      if (hints.length >= 10) list.splice(list.indexOf(hints[0]), 1);
+      list.push({ url, kind: 'hls', document, isHint });
+    } else if (known) {
+      delete known.isHint;
       if (!children?.length || known.children) return false;
       known.children = children;
     } else {
@@ -92,7 +98,7 @@ function watch() {
     change(details.tabId, list => {
       const known = list.find(e => e.url === details.url);
       if (known?.headers) return false;
-      if (known) Object.assign(known, { headers, kind, bytes });
+      if (known) { Object.assign(known, { headers, kind, bytes }); delete known.isHint; }
       else list.push({ url: details.url, kind, bytes, headers, document: details.documentId });
     });
   }, filter, ['responseHeaders', 'extraHeaders']);

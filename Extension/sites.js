@@ -52,7 +52,7 @@ globalThis.XDMSites = (() => {
       const link = video && climb(video, node => node.matches?.('shreddit-post') && node.getAttribute('permalink'));
       return link ? new URL(link, 'https://www.reddit.com').href : /\/comments\//.test(here) && here;
     }],
-    [['iq.com'], (video, here) => /\/play\//.test(here) && here],
+    [['iq.com', 'wetv.vip', 'iflix.com'], (video, here) => /\/play\//.test(here) && here],
     [['vimeo.com', 'dailymotion.com', 'twitch.tv', 'soundcloud.com'], (video, here) => (video || /\/(videos?|clip)\/|\/\d{6,}/.test(here)) && here],
   ];
 

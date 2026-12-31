@@ -23,9 +23,9 @@
 
   document.addEventListener('xdm-playlist', event => {
     try {
-      const { url, children } = JSON.parse(event.detail);
-      if (typeof url !== 'string' || XDMSites.isKnown(location.href)) return;
-      chrome.runtime.sendMessage({ type: 'playlist', url, children: Array.isArray(children) ? children.filter(c => typeof c === 'string').slice(0, 100) : undefined }).catch(() => {});
+      const { url, children, isHint } = JSON.parse(event.detail);
+      if (typeof url !== 'string') return;
+      chrome.runtime.sendMessage({ type: 'playlist', url, isHint: isHint === true, children: Array.isArray(children) ? children.filter(c => typeof c === 'string').slice(0, 100) : undefined }).catch(() => {});
     } catch {}
   });
 

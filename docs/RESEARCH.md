@@ -76,6 +76,10 @@ Monitor counts it (physical footprint), with small programs written for the purp
   PhantomJS. It gives wrong ones on purpose if, for example, `navigator` has properties of its own.
 - **yt-dlp without a JavaScript engine** warns and then finds hardly any formats on YouTube. By itself it only looks for Deno.
   Version 2 named `xdm-js` to it for the button but not for typed commands, which therefore failed.
+- **wetv.vip** lost its `__NEXT_DATA__` in 2026, which yt-dlp 2026.12.12 needs for the title and the episodes, not for the video.
+  `Toolbox.launcher` takes them from the JSON-LD part of the page instead, if yt-dlp's own way fails. The player gets its playlist as
+  text inside a JSONP answer, so no request for an m3u8 is ever made. 1080p of many episodes is only given to accounts that have it.
+- **Real pages in tests**: some sites, wetv.vip for one, show no player to a browser without a window. `HEADED=1` with `Xvfb` helps.
 - **gallery-dl 1.32** cannot do `--resolve-json` line by line if a page queues others: the jobs for those have no output
   (`'NoneType' object has no attribute 'write'`). `Toolbox.launcher` gives them one.
 - **gallery-dl** waits for a minute and more when a site gets too many requests. That is right for a download, but not while
