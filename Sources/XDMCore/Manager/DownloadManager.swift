@@ -26,6 +26,11 @@ public actor DownloadManager {
     private var ticker: Task<Void, Never>?
     private var pendingSave: Task<Void, Never>?
     private var isShuttingDown = false
+    /// Started by hand, which counts for more than the hours of a queue.
+    private var urgent: Set<UUID> = []
+    /// Looks at the clock while a queue has hours.
+    private var clock: Task<Void, Never>?
+    private let now: @Sendable () -> Date
     /// Clears away what crashes left behind. Runs once, at the start.
     nonisolated let tidying: Task<Void, Never>?
     public private(set) var settings: Settings
@@ -35,17 +40,18 @@ public actor DownloadManager {
     private let onChange = Locked<(@Sendable (Snapshot) -> Void)?>(nil)
     private let onFinish = Locked<(@Sendable (Item) -> Void)?>(nil)
 
-    public init(settings: Settings = .load(), store: URL = Paths.store, prober: Prober = Prober()) {
+    public init(settings: Settings = .load(), store: URL = Paths.store, prober: Prober = Prober(), now: @escaping @Sendable () -> Date = { Date() }) {
         self.settings = settings
         self.store = store
         self.prober = prober
+        self.now = now
         limiter = RateLimiter(bytesPerSecond: settings.speedLimit)
         var list: [Item] = []
         if let data = try? Data(contentsOf: store) {
             if let saved = try? JSONDecoder().decode([Item].self, from: data) {
                 list = saved
-                // Whatever was running when the app went away waits for the user, like a pause.
-                for i in list.indices where list[i].state.isActive || list[i].state == .queued { list[i].state = .paused }
+                // Whatever was running when the app went away waits for the user, like a pause, or for the hours of its queue.
+                for i in list.indices where list[i].state.isActive || list[i].state == .queued { list[i].state = settings.queue(of: list[i]).schedule.isOn ? .queued : .paused }
             } else {
                 // Never overwrite a list that could not be read.
                 try? FileManager.default.moveItem(at: store, to: store.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))"))
@@ -54,12 +60,14 @@ public actor DownloadManager {
         tidying = store == Paths.store ? Task.detached(priority: .utility) { [list] in Self.removeStrays(besides: list) } : nil
         items = list
         latest.with { $0 = Snapshot(items: list) }
+        if settings.queues.contains(where: \.schedule.isOn) { Task { [weak self] in await self?.watchClock() } }
     }
 
     /// Partial files of downloads that are not on the list, left behind by a crash. The command line keeps its own here
     /// as well, so only what has not been touched for a week goes.
     private static func removeStrays(besides list: [Item]) {
         let files = FileManager.default, known = Set(list.map(\.id.uuidString))
+        Journal.removeAll(except: known)
         for name in (try? files.contentsOfDirectory(atPath: Paths.parts.path)) ?? [] where !known.contains(name) {
             let folder = Paths.parts.appendingPathComponent(name)
             guard let touched = (try? files.attributesOfItem(atPath: folder.path))?[.modificationDate] as? Date, touched < Date().addingTimeInterval(-7 * 86_400) else { continue }
@@ -92,6 +100,7 @@ public actor DownloadManager {
         var item = item
         item.state = start ? .queued : .paused
         items.insert(item, at: 0)
+        record(item.id, start ? "Added" : "Added, not started")
         changed()
         startNext()
         return item.id
@@ -105,16 +114,20 @@ public actor DownloadManager {
                 run.transfer.stopRecording()
                 continue
             }
+            if items[i].state != .paused { record(id, "Paused") }
             items[i].state = .paused
+            urgent.remove(id)
             running[id]?.task?.cancel()
         }
         changed()
         startNext()
     }
 
-    public func resume(_ ids: [UUID]) {
+    /// - Parameter isUrgent: the user wants it now, whatever the hours of its queue.
+    public func resume(_ ids: [UUID], isUrgent: Bool = true) {
         for id in ids {
-            guard let i = index(id), [.paused, .failed].contains(items[i].state) else { continue }
+            guard let i = index(id), [.paused, .failed, .queued].contains(items[i].state) else { continue }
+            if isUrgent { urgent.insert(id) }
             items[i].state = .queued
             items[i].error = nil
             items[i].errorKind = nil
@@ -127,18 +140,42 @@ public actor DownloadManager {
     public func remove(_ ids: [UUID], deletingFiles: Bool = false) async {
         let removed = items.filter { ids.contains($0.id) }, tasks = ids.compactMap { running[$0]?.task }
         items.removeAll { ids.contains($0.id) }
+        urgent.subtract(ids)
         changed()
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value } // the engines must let go of the parts first
         for item in removed {
             try? FileManager.default.removeItem(at: Transfer.workFolder(for: item))
+            forget(item.id)
             if deletingFiles, let file = item.file { try? FileManager.default.removeItem(at: file) }
         }
         startNext()
     }
 
     public func clearFinished() {
+        for item in items where item.state == .completed { forget(item.id) }
         items.removeAll { $0.state == .completed }
+        changed()
+    }
+
+    // MARK: Queues and kinds
+
+    /// Moves downloads to another queue. Those that run go on unless its hours are over.
+    public func assign(_ ids: [UUID], to queue: UUID) {
+        for i in items.indices where ids.contains(items[i].id) { items[i].queue = queue == DownloadQueue.main.id ? nil : queue }
+        changed()
+        startNext()
+    }
+
+    /// The next ones to start, in the order they are given.
+    public func prefer(_ ids: [UUID]) {
+        for (n, id) in ids.enumerated() { if let i = index(id) { items[i].preferred = Date().addingTimeInterval(-Double(n) / 1000) } }
+        changed()
+    }
+
+    /// - Parameter kind: nil lets the name of the file decide again.
+    public func classify(_ ids: [UUID], as kind: Category?) {
+        for i in items.indices where ids.contains(items[i].id) { items[i].kind = kind }
         changed()
     }
 
@@ -248,6 +285,7 @@ public actor DownloadManager {
         try? FileManager.default.removeItem(at: Transfer.workFolder(for: items[i]))
         (items[i].received, items[i].total, items[i].file, items[i].token, items[i].note, items[i].finished, items[i].parts) = (0, nil, nil, nil, nil, nil, nil)
         items[i].state = .paused
+        record(id, "Started again from the beginning")
         resume([id])
     }
 
@@ -255,12 +293,14 @@ public actor DownloadManager {
         change(&settings)
         limiter.bytesPerSecond = settings.speedLimit
         try? settings.save()
-        startNext()
+        if !keepHours() { startNext() }
+        watchClock()
     }
 
     /// Stops everything and saves. Unfinished downloads can be resumed the next time.
     public func shutDown() async {
         isShuttingDown = true
+        clock?.cancel()
         let tasks = running.compactMap(\.value.task)
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
@@ -269,6 +309,11 @@ public actor DownloadManager {
         save()
     }
 
+    /// The command line's short lists keep no log.
+    private var keepsJournal: Bool { store == Paths.store }
+    private func record(_ id: UUID, _ text: String) { if keepsJournal { Journal.note(id, text) } }
+    private func forget(_ id: UUID) { if keepsJournal { Journal.remove(id) } }
+
     // MARK: Queue
 
     private func index(_ id: UUID) -> Int? { items.firstIndex { $0.id == id } }
@@ -276,17 +321,57 @@ public actor DownloadManager {
     private func startNext() {
         guard !isShuttingDown else { return }
         // Oldest first. The list itself shows the newest at the top.
-        for item in items.reversed() where item.state == .queued && running[item.id] == nil {
+        var waiting = items.reversed().filter { $0.state == .queued && running[$0.id] == nil }
+        if waiting.contains(where: { $0.preferred != nil }) {
+            waiting = waiting.filter { $0.preferred != nil }.sorted { $0.preferred! > $1.preferred! } + waiting.filter { $0.preferred == nil }
+        }
+        for item in waiting {
             guard running.count < settings.maximumActive else { break }
+            let queue = settings.queue(of: item)
+            guard mayRun(item), queue.maximumActive == 0 || items.lazy.filter({ self.running[$0.id] != nil && self.settings.queue(of: $0).id == queue.id }).count < queue.maximumActive else { continue }
             start(item)
         }
         if !running.isEmpty, ticker == nil { ticker = Task { await tick() } }
+    }
+
+    private func mayRun(_ item: Item) -> Bool {
+        if case .conversion = item.source { return true }
+        return urgent.contains(item.id) || settings.queue(of: item).schedule.isOpen(at: now())
+    }
+
+    /// Asks every few seconds instead of once at the right moment, because the Mac may sleep, or change its clock or time zone.
+    private func watchClock() {
+        guard clock == nil, !isShuttingDown, settings.queues.contains(where: \.schedule.isOn) else { return }
+        clock = Task { [weak self] in
+            while await self?.keepHours() == true { try? await Task.sleep(nanoseconds: 15_000_000_000) }
+            await self?.forgetClock()
+        }
+    }
+
+    private func forgetClock() { clock = nil }
+
+    /// Starts what may run now and sends back to the queue what may not. Returns false once no queue has hours.
+    @discardableResult
+    func keepHours() -> Bool {
+        guard !isShuttingDown, !Task.isCancelled, settings.queues.contains(where: \.schedule.isOn) else { return false }
+        var isChanged = false
+        for i in items.indices where items[i].state.isActive && !items[i].isLive && !mayRun(items[i]) {
+            items[i].state = .queued
+            record(items[i].id, "The hours of its queue are over")
+            running[items[i].id]?.task?.cancel()
+            isChanged = true
+        }
+        if isChanged { changed() }
+        startNext()
+        return true
     }
 
     private func start(_ item: Item) {
         guard let i = index(item.id) else { return }
         if case .conversion = item.source { items[i].state = .finishing } else { items[i].state = item.source == .file ? .downloading : .looking }
         let transfer = Transfer(items[i], settings: settings, prober: prober, limiter: limiter) { [weak self] event in await self?.handle(event, item.id) }
+        items[i].preferred = nil
+        record(item.id, "Started")
         running[item.id] = Running(transfer: transfer, started: items[i].state == .finishing ? Date() : nil)
         running[item.id]?.task = Task { [weak self] in
             let result: Result<Transfer.Outcome, Error>
@@ -306,6 +391,7 @@ public actor DownloadManager {
         case .resolved(let info, let quality):
             items[i].title = info.title
             items[i].quality = quality
+            record(id, "Found " + [quality.label, quality.codecs].filter { !$0.isEmpty }.joined(separator: ", "))
             items[i].thumbnail = items[i].thumbnail ?? info.thumbnail
             items[i].isLive = info.isLive
             items[i].token = info.token
@@ -314,6 +400,7 @@ public actor DownloadManager {
             items[i].title = info.filename
             items[i].total = info.total
             items[i].resumable = info.resumable
+            record(id, (info.total.map(Format.bytes) ?? "Size not known") + (info.resumable ? ", over up to \(settings.connections) connections" : ", over one connection, cannot be continued after a pause"))
         }
         changed()
     }
@@ -322,6 +409,7 @@ public actor DownloadManager {
         let last = running[id]?.transfer.activity
         running[id] = nil
         activities[id] = nil
+        urgent.remove(id)
         defer { changed(); startNext() }
         guard let i = index(id) else { return } // removed meanwhile
         if let last, last.received > 0 { items[i].received = last.received; items[i].total = last.total ?? items[i].total }
@@ -342,9 +430,11 @@ public actor DownloadManager {
             let size = Errand.isFolder(file) ? Errand.size(of: file) : ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value
             items[i].total = size ?? items[i].total
             items[i].received = items[i].total ?? 0
+            record(id, "Finished" + (items[i].total.map { ", " + Format.bytes($0) } ?? "") + (note.map { ". " + $0 } ?? ""))
             onFinish.current?(items[i])
         case .success(.several(let info)):
             let parent = items.remove(at: i)
+            forget(id)
             let folder = parent.folder.appendingPathComponent(Filename.sanitize(info.title), isDirectory: true)
             let sameTitle = Dictionary(grouping: info.entries, by: \.title).filter { $0.value.count > 1 }
             for (n, entry) in info.entries.enumerated().reversed() {
@@ -354,14 +444,17 @@ public actor DownloadManager {
                 (child.page, child.playlistIndex, child.thumbnail) = (parent.page ?? info.url, entry.index, entry.thumbnail)
                 (child.tool, child.options) = (parent.tool, parent.options)
                 child.depth = (parent.depth ?? 0) + 1
+                child.queue = parent.queue
                 child.state = .queued
                 items.insert(child, at: min(i, items.count))
             }
         case .failure(is CancellationError):
-            if items[i].state.isActive { items[i].state = .paused }
+            // What only waits for its hours does so across a restart as well.
+            if items[i].state.isActive { items[i].state = isShuttingDown && settings.queue(of: items[i]).schedule.isOn ? .queued : .paused }
         case .failure(let error):
             items[i].state = .failed
             items[i].error = error.localizedDescription
+            record(id, "Failed: " + error.localizedDescription)
             items[i].errorKind = (error as? XDMError)?.kind
             onFinish.current?(items[i])
         }

@@ -1,0 +1,18 @@
+name: Window (to be removed)
+on: { push: { branches: ['claude/project-thread-g3i36h'] } }
+permissions: { contents: read }
+jobs:
+  ui:
+    runs-on: macos-26-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with: { path: vendor/ffmpeg, key: "ffmpeg-${{ hashFiles('scripts/build-ffmpeg.sh') }}" }
+      - run: swift build -c release --arch x86_64 2>&1 | tee /tmp/build.log | grep -E "error|warning: (var|init|unused)|Compiling|Build" | tail -60; test ${PIPESTATUS[0]} = 0
+      - run: scripts/build-app.sh | tail -3
+      - run: bash dev/shots.sh
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots, path: build/shots }

@@ -3,7 +3,8 @@ import XDMCore
 
 @MainActor
 enum MainMenu {
-    static func make(_ list: ListController, show: @escaping (Screen) -> Void, runCommand: @escaping () -> Void) -> NSMenu {
+    static func make(_ list: ListController, show: @escaping (Screen) -> Void, turn: @escaping (Page) -> Void, toggle: @escaping (View.Part) -> Void, search: @escaping () -> Void,
+                     batch: @escaping () -> Void, grab: @escaping () -> Void, runCommand: @escaping () -> Void) -> NSMenu {
         func command(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command, to target: AnyObject? = nil) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.keyEquivalentModifierMask = modifiers
@@ -18,6 +19,8 @@ enum MainMenu {
         }
         let convert = NSMenuItem(title: "Convert To", action: nil, keyEquivalent: "")
         convert.submenu = list.conversionMenu()
+        let queue = submenu("Queue", []), category = submenu("Category", [])
+        (queue.submenu, category.submenu) = (list.queueMenu(), list.kindMenu())
         let services = submenu("Services", []), delete = String(UnicodeScalar(UInt8(NSBackspaceCharacter)))
         let bar = NSMenu()
         bar.addItem(submenu("XDM", [
@@ -26,25 +29,29 @@ enum MainMenu {
             command("Show All", #selector(NSApplication.unhideAllApplications(_:))), .separator(), command("Quit XDM", #selector(NSApplication.terminate(_:)), "q"),
         ]))
         bar.addItem(submenu("File", [
-            command("Add Download…", #selector(ListController.addDownload(_:)), "n", to: list), .separator(),
+            command("New Download…", #selector(ListController.addDownload(_:)), "n", to: list), NSMenuItem("Batch Download…", key: "b", batch), NSMenuItem("Grabber…", key: "g", grab), .separator(),
             command("Open", #selector(ListController.openSelected(_:)), "o", to: list), command("Show in Finder", #selector(ListController.revealSelected(_:)), "r", to: list), convert, .separator(),
-            command("Properties", #selector(ListController.showProperties(_:)), "i", to: list), .separator(),
+            command("Properties…", #selector(ListController.showProperties(_:)), "i", to: list), .separator(),
             command("Move File to Trash", #selector(ListController.trashSelected(_:)), delete, to: list), command("Close Window", #selector(NSWindow.performClose(_:)), "w"),
         ]))
         bar.addItem(submenu("Edit", [
             command("Undo", Selector(("undo:")), "z"), command("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
             command("Cut", #selector(NSText.cut(_:)), "x"), command("Copy", #selector(NSText.copy(_:)), "c"), command("Paste", #selector(NSText.paste(_:)), "v"),
-            command("Select All", #selector(NSText.selectAll(_:)), "a"),
+            command("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(), NSMenuItem("Find", key: "f", search),
         ]))
         bar.addItem(submenu("Downloads", [
-            command("Resume", #selector(ListController.resumeSelected(_:)), to: list), command("Pause", #selector(ListController.pauseSelected(_:)), to: list),
-            command("Download Again", #selector(ListController.restartSelected(_:)), to: list), .separator(),
-            command("Resume All", #selector(ListController.resumeAll(_:)), to: list), command("Pause All", #selector(ListController.pauseAll(_:)), ".", to: list), .separator(),
+            command("Start", #selector(ListController.resumeSelected(_:)), to: list), command("Pause", #selector(ListController.pauseSelected(_:)), to: list),
+            command("Download Again", #selector(ListController.restartSelected(_:)), to: list), command("Download Next", #selector(ListController.preferSelected(_:)), to: list), queue, category, .separator(),
+            command("Start All", #selector(ListController.resumeAll(_:)), to: list), command("Stop All", #selector(ListController.pauseAll(_:)), ".", to: list), .separator(),
             command("Open Web Page", #selector(ListController.openPage(_:)), to: list), command("Get New Link from Web Page", #selector(ListController.fetchLink(_:)), to: list), .separator(),
             command("Remove from List", #selector(ListController.removeSelected(_:)), to: list),
             command("Clear Finished", #selector(ListController.clearFinished(_:)), "k", to: list),
         ]))
-        bar.addItem(submenu("View", [command("Show or Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control])]))
+        bar.addItem(submenu("View", Page.allCases.map { page in NSMenuItem(page.look.title, key: "\(page.rawValue + 1)") { turn(page) } } + [.separator()] + View.Part.allCases.map { part in
+            let item = NSMenuItem("Show or Hide " + part.name, key: ["s", "i", "j"][View.Part.allCases.firstIndex(of: part)!]) { toggle(part) }
+            item.keyEquivalentModifierMask = [.command, .control]
+            return item
+        }))
         bar.addItem(submenu("Tools", [
             NSMenuItem("Run a Command…", key: "t", runCommand), .separator(),
             NSMenuItem("Tools and Formats…") { show(.settings(.tools)) }, NSMenuItem("Sign-ins…") { show(.settings(.signIns)) },

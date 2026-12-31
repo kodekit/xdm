@@ -22,6 +22,13 @@ public enum Format {
         return "\(s / 3600)h \(s % 3600 / 60)m"
     }
 
+    /// For a column of times: 00:01:05.
+    public static func countdown(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0, seconds < 360_000 else { return "" }
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%02d:%02d:%02d", s / 3600, s % 3600 / 60, s % 60)
+    }
+
     /// Clock style, for media lengths: 1:02:03.
     public static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds > 0 else { return "" }

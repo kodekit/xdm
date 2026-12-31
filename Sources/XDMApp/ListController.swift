@@ -4,25 +4,42 @@ import XDMCore
 /// The downloads, and everything that can be done with the selected ones.
 @MainActor
 final class ListController: NSViewController {
+    /// What the tabs above the list narrow it down to.
+    enum Scope { case all, videos, galleries }
+
     private let model = Model.shared
     let table = Table()
-    private let empty = EmptyView()
+    private let empty = EmptyView(), everything = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let strip = NSStackView(), link = NSTextField(string: ""), get = NSButton(title: "Get Videos…", target: nil, action: nil)
     private var rows: [Item] = []
+    private var isFilling = false
 
-    var filter = Filter.all { didSet { if filter != oldValue { refresh(); if !rows.isEmpty { table.scrollRowToVisible(0) } } } }
+    var filter = Filter.all { didSet { if filter != oldValue { refresh(); toTop() } } }
     var search = "" { didSet { if search != oldValue { refresh() } } }
-    /// Opens the window for new links, with some text to start from.
-    var onAdd: (String) -> Void = { _ in }
+    var scope = Scope.all { didSet { if scope != oldValue { showStrip(); refresh(); toTop() } } }
+    /// Opens the window for new links, with some text to start from and the tool that is to read them.
+    var onAdd: (String, Tool?) -> Void = { _, _ in }
     var onSetUpBrowser: () -> Void = {}
     /// The second value is true if the user is after another link.
     var onProperties: ([Item], Bool) -> Void = { _, _ in }
+    var onSelection: () -> Void = {}
 
     override func loadView() {
-        table.addTableColumn(NSTableColumn(identifier: .init("download")))
-        table.headerView = nil
-        table.style = .inset
-        table.rowHeight = 60
+        for column in Column.allCases {
+            let new = NSTableColumn(identifier: column.id)
+            (new.title, new.width, new.minWidth) = (column.look.title, column.look.width, column.look.least)
+            new.resizingMask = column == .name ? [.autoresizingMask, .userResizingMask] : .userResizingMask
+            if column.look.title.isEmpty { new.maxWidth = column.look.width; new.resizingMask = [] }
+            if [.name, .size, .progress, .folder].contains(column) { new.sortDescriptorPrototype = NSSortDescriptor(key: column.rawValue, ascending: true) }
+            new.headerCell.alignment = column.isNumber ? .right : .left
+            table.addTableColumn(new)
+        }
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.style = .plain
+        (table.rowHeight, table.intercellSpacing, table.backgroundColor) = (42, NSSize(width: 6, height: 0), .clear)
+        (table.gridStyleMask, table.gridColor) = (.solidHorizontalGridLineMask, .line)
         table.allowsMultipleSelection = true
+        table.allowsColumnReordering = false
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -32,60 +49,164 @@ final class ListController: NSViewController {
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.menu = contextMenu()
         table.setAccessibilityLabel("Downloads")
+        everything.whenUsed { [weak self] in
+            guard let self else { return }
+            if table.selectedRowIndexes.count == rows.count { table.deselectAll(nil) } else { table.selectAll(nil) }
+            showChecks()
+        }
+        (everything.allowsMixedState, everything.toolTip) = (true, "Select all")
+        everything.setAccessibilityLabel("Select all")
+        everything.sizeToFit()
+        everything.setFrameOrigin(NSPoint(x: 9, y: 6))
+        table.headerView?.addSubview(everything)
 
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        (scroll.hasVerticalScroller, scroll.autohidesScrollers) = (true, true)
-        scroll.drawsBackground = false
-        empty.onAdd = { [weak self] in self?.onAdd("") }
+        link.whenUsed { [weak self] in self?.getFromPage() }
+        get.whenUsed { [weak self] in self?.getFromPage() }
+        link.bezelStyle = .roundedBezel
+        (link.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        strip.setViews([link, get], in: .leading)
+        strip.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        strip.isHidden = true
+        empty.onAdd = { [weak self] in self?.addDownload(nil) }
         empty.onSetUpBrowser = { [weak self] in self?.onSetUpBrowser() }
 
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 660, height: 480))
-        for view in [scroll, empty] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            box.addSubview(view)
-        }
+        let card = Card(), scroll = scroller(table), all = NSStackView(views: [strip, scroll])
+        (all.orientation, all.spacing) = (.vertical, 6)
+        all.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 0, right: 0)
+        all.detachesHiddenViews = true
+        card.fill(with: all, 4)
+        empty.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(empty)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: box.topAnchor), scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-            empty.centerXAnchor.constraint(equalTo: box.centerXAnchor), empty.centerYAnchor.constraint(equalTo: box.safeAreaLayoutGuide.centerYAnchor),
-            empty.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, constant: -40),
+            strip.widthAnchor.constraint(equalTo: all.widthAnchor), scroll.widthAnchor.constraint(equalTo: all.widthAnchor), strip.heightAnchor.constraint(equalToConstant: 34),
+            empty.centerXAnchor.constraint(equalTo: card.centerXAnchor), empty.centerYAnchor.constraint(equalTo: scroll.centerYAnchor, constant: 10),
+            empty.widthAnchor.constraint(lessThanOrEqualTo: card.widthAnchor, constant: -40),
         ])
-        view = box
-        model.observe { [weak self] in if self?.view.window?.isVisible == true { self?.refresh() } }
+        view = card
+        model.observe { [weak self] in if let self, isInView { refresh() } }
     }
+
+    private var isInView: Bool { view.window?.isVisible == true && !view.isHiddenOrHasHiddenAncestor }
 
     override func viewWillAppear() {
         super.viewWillAppear()
         refresh()
     }
 
-    private func refresh() {
-        guard isViewLoaded else { return }
-        let words = search.lowercased().split(separator: " ")
-        let new = model.snapshot.items.filter { item in
-            let text = (item.displayName + " " + (item.page ?? item.url).absoluteString.prefix(300)).lowercased()
-            return filter.matches(item) && words.allSatisfy { text.contains($0) }
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // The least important column makes room for the name.
+        let isNarrow = view.bounds.width < 720, column = table.tableColumn(withIdentifier: Column.folder.id)
+        if column?.isHidden != isNarrow { column?.isHidden = isNarrow; table.sizeToFit() }
+    }
+
+    private func toTop() { if isViewLoaded, !rows.isEmpty { table.scrollRowToVisible(0) } }
+
+    private func isInScope(_ item: Item) -> Bool {
+        switch scope {
+        case .all: return true
+        case .videos: return item.reader == .ytdlp
+        case .galleries: return item.reader == .gallery
         }
+    }
+
+    func refresh() {
+        guard isViewLoaded else { return }
+        let words = search.lowercased().split(separator: " "), settings = model.settings
+        var new = model.snapshot.items.filter { isInScope($0) && filter.matches($0, settings) }
+        if !words.isEmpty {
+            new = new.filter { item in
+                let text = (item.displayName + " " + (item.page ?? item.url).absoluteString.prefix(300)).lowercased()
+                return words.allSatisfy { text.contains($0) }
+            }
+        }
+        if let order = table.sortDescriptors.first { new = sorted(new, order) }
         let isSameList = new.map(\.id) == rows.map(\.id), selected = Set(selection.map(\.id))
         rows = new
         if isSameList {
             table.enumerateAvailableRowViews { view, row in
-                if row >= 0, row < rows.count, let cell = view.view(atColumn: 0) as? DownloadCell { fill(cell, row) }
+                guard row >= 0, row < rows.count else { return }
+                for n in 0..<view.numberOfColumns { if let cell = view.view(atColumn: n) as? NSView { fill(cell, row) } }
             }
         } else {
+            isFilling = true
             table.reloadData()
             table.selectRowIndexes(IndexSet(new.indices.filter { selected.contains(new[$0].id) }), byExtendingSelection: false)
+            isFilling = false
+            showChecks()
+            onSelection()
         }
         empty.isHidden = !new.isEmpty
-        empty.show(isFirstTime: model.snapshot.items.isEmpty)
+        if new.isEmpty { empty.show(scope, isFirstTime: !model.snapshot.items.contains(where: isInScope)) }
     }
 
-    private func fill(_ cell: DownloadCell, _ row: Int) {
-        let item = rows[row]
-        cell.show(item, model.snapshot.activities[item.id])
-        cell.onButton = { [weak self] in self?.pressedButton(of: item.id) }
-        cell.onProperties = { [weak self] in if let item = self?.rows.first(where: { $0.id == item.id }) { self?.onProperties([item], false) } }
+    private func sorted(_ items: [Item], _ order: NSSortDescriptor) -> [Item] {
+        func text(_ key: (Item) -> String) -> (Item, Item) -> ComparisonResult { { key($0).localizedStandardCompare(key($1)) } }
+        func number(_ key: (Item) -> Int64) -> (Item, Item) -> ComparisonResult { { key($0) < key($1) ? .orderedAscending : key($0) > key($1) ? .orderedDescending : .orderedSame } }
+        let states: [Item.State] = [.downloading, .finishing, .looking, .queued, .paused, .failed, .completed]
+        let compare: (Item, Item) -> ComparisonResult
+        switch Column(rawValue: order.key ?? "") {
+        case .name: compare = text(\.displayName)
+        case .folder: compare = text(\.folder.path)
+        case .size: compare = number { $0.total ?? 0 }
+        default: compare = number { Int64(states.firstIndex(of: $0.state) ?? 0) }
+        }
+        // Equal ones keep their order, which `sorted` alone does not promise.
+        return items.enumerated().sorted { a, b in
+            let result = compare(a.element, b.element)
+            return result == .orderedSame ? a.offset < b.offset : (result == .orderedAscending) == order.ascending
+        }.map(\.element)
+    }
+
+    private func fill(_ cell: NSView, _ row: Int) {
+        let item = rows[row], activity = model.snapshot.activities[item.id]
+        switch cell {
+        case let cell as CheckCell:
+            cell.show(table.selectedRowIndexes.contains(row), item.displayName)
+            cell.onChange = { [weak self] in self?.toggle(item.id) }
+        case let cell as NameCell: cell.show(item)
+        case let cell as ProgressCell: cell.show(item, activity, model.settings)
+        case let cell as ActCell:
+            cell.show(item)
+            cell.onButton = { [weak self] in self?.pressedButton(of: item.id) }
+        case let cell as TextCell:
+            switch Column(rawValue: cell.identifier?.rawValue ?? "") {
+            case .size: cell.show((activity?.total ?? item.total ?? (item.received > 0 ? item.received : nil)).map(Format.bytes) ?? "")
+            case .speed: cell.show(activity.map { Format.speed($0.speed) } ?? "")
+            case .left: cell.show(activity?.secondsLeft.map(Format.countdown) ?? "")
+            default: cell.show(item.folderName)
+            }
+        default: break
+        }
+    }
+
+    // MARK: Checkboxes, which are another way to see and change the selection
+
+    private func toggle(_ id: UUID) {
+        guard let row = rows.firstIndex(where: { $0.id == id }) else { return }
+        if table.selectedRowIndexes.contains(row) { table.deselectRow(row) } else { table.selectRowIndexes([row], byExtendingSelection: true) }
+        showChecks()
+    }
+    private func showChecks() {
+        let selected = table.selectedRowIndexes
+        table.enumerateAvailableRowViews { view, row in
+            if row >= 0, row < rows.count { (view.view(atColumn: 0) as? CheckCell)?.show(selected.contains(row), rows[row].displayName) }
+        }
+        everything.state = selected.isEmpty ? .off : selected.count == rows.count ? .on : .mixed
+    }
+
+    // MARK: Videos and galleries
+
+    private func showStrip() {
+        guard isViewLoaded else { return }
+        strip.isHidden = scope == .all
+        link.placeholderString = scope == .galleries ? "Link of a post, album or profile, for example on Instagram" : "Link of a page with a video, or of a playlist"
+        link.setAccessibilityLabel(link.placeholderString)
+        get.title = scope == .galleries ? "Get Photos…" : "Get Video…"
+    }
+    private func getFromPage() {
+        onAdd(link.stringValue, scope == .galleries ? .gallery : .ytdlp)
+        link.stringValue = ""
     }
 
     private func pressedButton(of id: UUID) {
@@ -98,7 +219,7 @@ final class ListController: NSViewController {
         }
     }
 
-    private var selection: [Item] { isViewLoaded ? table.selectedRowIndexes.filter { $0 < rows.count }.map { rows[$0] } : [] }
+    var selection: [Item] { isViewLoaded ? table.selectedRowIndexes.filter { $0 < rows.count }.map { rows[$0] } : [] }
 
     private func pressed(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
@@ -118,14 +239,34 @@ final class ListController: NSViewController {
 
 extension ListController: NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SoftRow() }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = tableView.makeView(withIdentifier: DownloadCell.id, owner: nil) as? DownloadCell ?? DownloadCell()
+        guard let id = tableColumn?.identifier, let column = Column(rawValue: id.rawValue) else { return nil }
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) ?? {
+            switch column {
+            case .check: return CheckCell()
+            case .name: return NameCell()
+            case .progress: return ProgressCell()
+            case .act: return ActCell()
+            default: return TextCell(column)
+            }
+        }()
         fill(cell, row)
         return cell
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) { view.window?.toolbar?.validateVisibleItems() }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isFilling else { return }
+        showChecks()
+        onSelection()
+    }
+
+    /// A third click on a heading brings back the newest first.
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
+        if let before = old.first, let now = tableView.sortDescriptors.first, before.key == now.key, !before.ascending, now.ascending { tableView.sortDescriptors = [] }
+        refresh()
+    }
 
     /// Finished downloads can be dragged to other apps as files, the others as links.
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
@@ -142,7 +283,7 @@ extension ListController: NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
         let found = links(in: info.draggingPasteboard)
-        DispatchQueue.main.async { self.onAdd(found.map(\.absoluteString).joined(separator: "\n")) }
+        DispatchQueue.main.async { self.onAdd(found.map(\.absoluteString).joined(separator: "\n"), nil) }
         return !found.isEmpty
     }
 
@@ -154,7 +295,7 @@ extension ListController: NSTableViewDataSource, NSTableViewDelegate {
 
 // MARK: Commands
 
-extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
+extension ListController: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         // What acts on the selection needs the list in front. Otherwise a shortcut meant for some text would reach files nobody is looking at.
         let general = [#selector(addDownload(_:)), #selector(paste(_:)), #selector(resumeAll(_:)), #selector(pauseAll(_:)), #selector(clearFinished(_:))]
@@ -164,12 +305,11 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         }
         return isPossible(item.action)
     }
-    func validateToolbarItem(_ item: NSToolbarItem) -> Bool { isPossible(item.action) }
 
-    private func isPossible(_ action: Selector?) -> Bool {
+    func isPossible(_ action: Selector?) -> Bool {
         let items = selection, all = model.snapshot.items
         switch action {
-        case #selector(resumeSelected(_:)): return items.contains { [.paused, .failed].contains($0.state) }
+        case #selector(resumeSelected(_:)): return items.contains { [.paused, .failed, .queued].contains($0.state) }
         case #selector(pauseSelected(_:)): return items.contains { $0.state.isActive || $0.state == .queued }
         case #selector(openSelected(_:)), #selector(revealSelected(_:)), #selector(trashSelected(_:)): return items.contains { $0.file != nil }
         case #selector(restartSelected(_:)): return items.contains { [.completed, .failed].contains($0.state) }
@@ -177,6 +317,8 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         case #selector(copy(_:)): return items.contains { $0.link != nil }
         case #selector(openPage(_:)): return items.count == 1 && items[0].site != nil
         case #selector(fetchLink(_:)): return items.count == 1 && items[0].state.isUnfinished && items[0].site != nil
+        case #selector(preferSelected(_:)): return items.contains { $0.state == .queued }
+        case #selector(assignSelected(_:)), #selector(classifySelected(_:)): return !items.isEmpty
         case #selector(convertSelected(_:)): return items.contains(where: \.isConvertible)
         case #selector(resumeAll(_:)): return all.contains { [.paused, .failed].contains($0.state) }
         case #selector(pauseAll(_:)): return all.contains { $0.state.isActive || $0.state == .queued }
@@ -189,14 +331,14 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         let menu = NSMenu()
         for (title, action) in [
             ("Open", #selector(openSelected(_:))), ("Show in Finder", #selector(revealSelected(_:))), ("Convert To", nil), ("", nil),
-            ("Resume", #selector(resumeSelected(_:))), ("Pause", #selector(pauseSelected(_:))), ("Download Again", #selector(restartSelected(_:))), ("", nil),
+            ("Start", #selector(resumeSelected(_:))), ("Pause", #selector(pauseSelected(_:))), ("Download Again", #selector(restartSelected(_:))), ("Download Next", #selector(preferSelected(_:))), ("Queue", nil), ("Category", nil), ("", nil),
             ("Copy Link", #selector(copy(_:))), ("Open Web Page", #selector(openPage(_:))), ("Get New Link from Web Page", #selector(fetchLink(_:))), ("", nil),
             ("Remove from List", #selector(removeSelected(_:))), ("Move File to Trash", #selector(trashSelected(_:))), ("", nil),
-            ("Properties", #selector(showProperties(_:))),
+            ("Properties…", #selector(showProperties(_:))),
         ] as [(String, Selector?)] {
             let item = title.isEmpty ? NSMenuItem.separator() : NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            if action == nil, !title.isEmpty { item.submenu = conversionMenu() }
+            if action == nil, !title.isEmpty { item.submenu = title == "Queue" ? queueMenu() : title == "Category" ? kindMenu() : conversionMenu() }
             menu.addItem(item)
         }
         return menu
@@ -209,12 +351,29 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
         return menu
     }
 
-    @objc func addDownload(_ sender: Any?) { onAdd("") }
-    @objc func paste(_ sender: Any?) { onAdd(Links.find(in: NSPasteboard.general.string(forType: .string) ?? "").map(\.absoluteString).joined(separator: "\n")) }
+    func queueMenu() -> NSMenu { lazyMenu("Queue") }
+    func kindMenu() -> NSMenu { lazyMenu("Category") }
+    private func lazyMenu(_ title: String) -> NSMenu {
+        let menu = NSMenu(title: title)
+        menu.delegate = self
+        return menu
+    }
+    @objc func preferSelected(_ sender: Any?) { model.send(.prefer(selection.filter { $0.state == .queued }.map(\.id))) }
+    @objc func assignSelected(_ sender: Any?) {
+        guard let text = (sender as? NSMenuItem)?.representedObject as? String, let queue = UUID(uuidString: text) else { return }
+        model.send(.assign(selection.map(\.id), queue: queue))
+    }
+    @objc func classifySelected(_ sender: Any?) {
+        guard let text = (sender as? NSMenuItem)?.representedObject as? String else { return }
+        model.send(.classify(selection.map(\.id), XDMCore.Category(rawValue: text)))
+    }
+
+    @objc func addDownload(_ sender: Any?) { onAdd("", scope == .galleries ? .gallery : scope == .videos ? .ytdlp : nil) }
+    @objc func paste(_ sender: Any?) { onAdd(Links.find(in: NSPasteboard.general.string(forType: .string) ?? "").map(\.absoluteString).joined(separator: "\n"), nil) }
 
     @objc func resumeSelected(_ sender: Any?) { model.send(.resume(selection.map(\.id))) }
     @objc func pauseSelected(_ sender: Any?) { model.send(.pause(selection.map(\.id))) }
-    @objc func resumeAll(_ sender: Any?) { model.send(.resume(model.snapshot.items.reversed().map(\.id))) }
+    @objc func resumeAll(_ sender: Any?) { model.send(.resume(model.snapshot.items.reversed().filter { [.paused, .failed].contains($0.state) }.map(\.id))) }
     @objc func pauseAll(_ sender: Any?) { model.send(.pause(model.snapshot.items.map(\.id))) }
     @objc func clearFinished(_ sender: Any?) { model.send(.clearFinished) }
     @objc func restartSelected(_ sender: Any?) { model.send(.restart(selection.map(\.id))) }
@@ -275,6 +434,20 @@ extension ListController: NSMenuItemValidation, NSToolbarItemValidation {
 extension ListController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        func add(_ title: String, _ value: String, _ action: Selector, isOn: Bool) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            (item.target, item.representedObject, item.state) = (self, value, isOn ? .on : .off)
+            menu.addItem(item)
+        }
+        if menu.title == "Queue" {
+            let settings = model.settings, now = Set(selection.map { settings.queue(of: $0).id })
+            return settings.queues.forEach { add($0.name, $0.id.uuidString, #selector(assignSelected(_:)), isOn: now.contains($0.id)) }
+        } else if menu.title == "Category" {
+            let now = Set(selection.map(\.kind))
+            add("By File Name", "", #selector(classifySelected(_:)), isOn: now.contains(nil))
+            menu.addItem(.separator())
+            return XDMCore.Category.shown.forEach { add($0.look.title, $0.rawValue, #selector(classifySelected(_:)), isOn: now.contains($0)) }
+        }
         let files = selection.filter(\.isConvertible).compactMap(\.file)
         // A video can become everything that a sound file can.
         guard let file = files.first(where: { XDMCore.Category(filename: $0.lastPathComponent) == .video }) ?? files.first else {
@@ -336,10 +509,13 @@ final class EmptyView: NSStackView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show(isFirstTime: Bool) {
-        heading.stringValue = isFirstTime ? "No downloads yet" : "Nothing here"
-        hint.stringValue = "Paste a link with ⌘V, or use the button that XDM puts on videos in your browser."
+    func show(_ scope: ListController.Scope, isFirstTime: Bool) {
+        let texts = [ListController.Scope.all: ("No downloads yet", "Paste a link with ⌘V, or use the button that XDM puts on videos and photos in your browser."),
+                     .videos: ("No videos yet", "Paste the link of a page with a video above. yt-dlp reads it and shows the qualities."),
+                     .galleries: ("No galleries yet", "Paste the link of a post, album or profile above. gallery-dl fetches its photos.")]
+        heading.show(isFirstTime ? texts[scope]!.0 : "Nothing here")
+        hint.show(texts[scope]!.1)
         hint.isHidden = !isFirstTime
-        buttons.isHidden = !isFirstTime
+        buttons.isHidden = !isFirstTime || scope != .all
     }
 }

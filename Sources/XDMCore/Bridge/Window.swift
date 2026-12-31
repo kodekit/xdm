@@ -14,6 +14,7 @@ public enum Order: Codable, Sendable {
     /// Another name or folder for an unfinished download.
     case edit(UUID, name: String?, folder: URL?)
     case awaitLink(UUID)
+    case assign([UUID], queue: UUID), prefer([UUID]), classify([UUID], Category?)
     case settings(Settings)
     case ask(Int, Question), cancel(Int)
     case quit
@@ -25,6 +26,8 @@ public enum Question: Codable, Sendable {
     case renew(UUID, URL, isConfirmed: Bool)
     /// Where the data of an unfinished download comes from.
     case sources(UUID)
+    /// The files a page links to.
+    case grab(URL)
     case install(Package), update(Package), uninstall(Package)
 }
 
@@ -32,6 +35,7 @@ public enum Answer: Codable, Equatable, Sendable {
     case found(Found)
     case renewed(DownloadManager.Renewal)
     case sources([URL])
+    case grabbed([Grabber.Link])
     case done
     case failed(XDMError.Kind, String)
 }
@@ -194,6 +198,9 @@ public final class WindowHost: @unchecked Sendable {
         case .clearFinished: await manager.clearFinished()
         case .edit(let id, let name, let folder): await manager.edit(id, name: name, folder: folder)
         case .awaitLink(let id): await manager.awaitLink(for: id)
+        case .assign(let ids, let queue): await manager.assign(ids, to: queue)
+        case .prefer(let ids): await manager.prefer(ids)
+        case .classify(let ids, let kind): await manager.classify(ids, as: kind)
         case .settings(let new):
             await manager.update { $0 = new }
             onSettings(new)
@@ -219,6 +226,7 @@ public final class WindowHost: @unchecked Sendable {
         case .look(let lookup, let options): return .found(try await manager.look(lookup, options: options))
         case .renew(let id, let url, let isConfirmed): return .renewed(try await manager.renew(id, with: url, isConfirmed: isConfirmed))
         case .sources(let id): return .sources(await manager.sources(of: id))
+        case .grab(let url): return .grabbed(try await Grabber.links(on: url))
         case .install(let package): try await toolbox.install(package, channel)
         case .update(let package): try await toolbox.update(package, channel, force: true)
         case .uninstall(let package): try await toolbox.remove(package)
