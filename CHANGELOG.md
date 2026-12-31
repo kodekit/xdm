@@ -4,6 +4,8 @@
 
 - **Fixed**: iq.com and the few other sites for which yt-dlp wants PhantomJS. XDM's own small JavaScript helper answers in its
   place, so nothing has to be installed.
+- **Changed**: if a page plays a single file, the list also gets the other qualities the site has, without a change of tab.
+- **Fixed**: while an advertisement plays over the video of a known site such as iq.com, the button offers the video and not the advertisement.
 - **Changed**: the button on videos always says *Download* and keeps its width. The qualities are fetched as soon as the pointer
   rests on a video, so that the list is there when you click.
 

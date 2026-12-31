@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
-        with: { name: XDM, path: dl, run-id: 52895256321, github-token: '${{ github.token }}' }
+        with: { name: XDM, path: dl, run-id: 52898805364, github-token: '${{ github.token }}' }
       - run: |
           mkdir -p build; hdiutil attach -nobrowse -mountpoint /tmp/dmg "$(find dl -name '*.dmg' | head -1)"; cp -R /tmp/dmg/XDM.app build/; codesign --verify --deep --strict build/XDM.app
       - name: Pages
@@ -24,12 +24,10 @@ jobs:
         run: |
           H=$XDM_BIN/xdm; mkdir -p build/shots /tmp/xh /tmp/o; ls -la $XDM_BIN; $XDM_BIN/phantomjs -v
           curl -s https://www.iq.com/ | grep -oE '/play/[A-Za-z0-9%-]+-episode-[0-9]+-[a-z0-9]+' | sort -u | head -4 | sed 's|^|https://www.iq.com|' > /tmp/links; echo https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4 >> /tmp/links
-          for u in $(cat /tmp/links); do echo "=== $u"; time $H look "$u" 2>&1 | head -12; done
-          U=https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4
-          echo "=== get"; time $H get "$U" --quality 360 -o /tmp/o; ls -la /tmp/o; for f in /tmp/o/*.mp4; do $XDM_BIN/ffprobe -v error -show_entries format=duration:stream=codec_name,width,height "$f"; done
           scripts/vm-icons.sh; npm install --silent --prefix /tmp/playwright playwright-core
           sed -i.bak "s/args: process.env.HTTPS_PROXY.*: \[\] /args: ['--force-device-scale-factor=2'] /" Tests/e2e/live.js
-          REST=1 node Tests/e2e/live.js iq "$U" 360p
+          $H look "$U" | head -3
+          REST=1 AD=1 node Tests/e2e/live.js iq "$U" 360p
           REST=1 node Tests/e2e/live.js spring https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye 720p
           true
       - uses: actions/upload-artifact@v7

@@ -37,6 +37,8 @@ const routes = {
   '/foreign': () => page('Foreign', video(), `${fromMemory} fetch(location.origin.replace('127.0.0.1', 'localhost') + '/api/foreign').then(r => r.text());`),
   '/built': () => page('Built', video(), `${fromMemory} URL.createObjectURL(new Blob([${JSON.stringify(master('/media/fmp4/'))}]));`),
   '/direct': () => page('Direct', video('src="/media/clip.mp4" controls')),
+  '/one': () => page('One of several', video('src="/media/video.mp4" controls')),
+  '/other': () => page('Other', video('src="/media/clip.mp4"')),
   '/sizes': () => page('Sizes', video().replace('></video>', '><source src="/media/clip.webm" label="480p"><source src="/media/clip.mp4" size="720"><source src="/media/video.mp4" title="Full HD 1080p"></video>')),
   '/strict': () => page('Strict', video('src="/media/clip.mp4"')),
   '/frame': () => page('Frame', '<iframe src="/direct" width="700" height="420" style="border:0"></iframe>'),
@@ -110,7 +112,8 @@ for a in "$@"; do [ "$before" = --print-to-file ] && echo '{}' > "$a"; before="$
 case "$last" in *QUICK*) for i in 1 2 3 4 5 6 7 8 9; do [ -e '${work}/chosen' ] || sleep 1; done;; esac
 case "$last" in *broken*) echo 'ERROR: [x] 1: Unable to extract data' >&2; exit 1;; esac
 case "$last" in *private*) echo 'ERROR: [x] 1: This video is private. Sign in to see it' >&2; exit 1;; esac
-sed "s|LINK|$last|" '${work}/answer.json'
+length=6; case "$last" in */other) length=60;; esac
+sed "s|LINK|$last|; s|\\"duration\\":6|\\"duration\\":$length|" '${work}/answer.json'
 `, { mode: 0o755 });
   const f = (id, w, h, more) => ({ format_id: id, ext: 'mp4', protocol: 'https', url: `${base}/media/video.mp4`, vcodec: 'avc1.640028', acodec: 'none', width: w, height: h, filesize: 12_300_000 * h / 720, fps: 30, ...more });
   const info = { title: 'Video of the page', webpage_url: 'LINK', duration: 6 };
@@ -202,6 +205,38 @@ const tests = {
     await click(p, await find(p, 'row', '720p'));
     assert.deepEqual(fs.readFileSync(await arrived('Sizes.mp4')), fs.readFileSync(path.join(media, 'clip.mp4')));
   },
+  async 'the other qualities of a single file'(open) {
+    const p = await open('/one');
+    await openMenu(p);
+    await find(p, 'row', '360p MP4 · H.264');
+    const list = await rows(p);
+    assert.match(list[0], /^90p MP4 [\d.]+ KB$/); // what plays comes first, since it is there at once
+    assert.deepEqual(list.slice(1, 4).map(r => r.split(' ')[0]), ['1080p60', '720p', '360p']);
+    await shot(p, 'menu-more');
+    await click(p, await find(p, 'row', '720p'));
+    await arrived('Video of the page.mp4');
+    // Another video of the same page is not the one that plays.
+    const other = await open('/other');
+    await openMenu(other);
+    await find(other, 'row', '90p MP4');
+    await until('the end of the search', async () => { const list = await rows(other); return list.length === 1 && !(await inspect(other)).some(e => e.class === 'spin'); });
+  },
+  async 'advertisement over the video of a known site'(open) {
+    const address = 'https://www.iq.com/play/advertised', ads = 'https://imasdk.googleapis.com';
+    const serve = body => r => r.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="margin:0">${body}` });
+    await browser.context.route(url => url.origin === ads, serve(video(`src="${base}/media/clip.mp4"`)));
+    const p = await open(address, `<iframe src="${ads}/ad.html" width="640" height="360" style="border:0"></iframe>`);
+    await sleep(700);
+    await p.mouse.move(200, 200);
+    await p.mouse.move(230, 220, { steps: 3 });
+    await sleep(300);
+    await p.mouse.move(235, 222);
+    await sleep(300);
+    await p.mouse.click(640 - 10 - 56, 10 + 14); // the frame belongs to another site, which `find` cannot look into
+    await until('the look at the page', () => lookedUp().at(-1) === address);
+    await sleep(500);
+    await shot(p, 'menu-ad');
+  },
   async 'page with strict security rules'(open) {
     const p = await open('/strict');
     await openMenu(p);
@@ -241,7 +276,7 @@ const tests = {
     await browser.stopBackground();
     await p.bringToFront();
     await click(p, await find(p, 'row', '90p MP4'));
-    await until('the list again', async () => !(await rows(p)).some(r => r.includes('…')) && (await rows(p))[0]?.startsWith('90p MP4'));
+    await until('the list again', async () => /^90p MP4 [\d.]+ KB$/.test((await rows(p))[0]));
     await click(p, await find(p, 'row', '90p MP4'));
     await find(p, 'row', 'Added to XDM');
   },
