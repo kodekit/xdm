@@ -7,3 +7,4 @@ key 1 "command down"
 key b "command down"; shot 08-batch; osascript -e 'tell application "System Events" to key code 53'; sleep 1
 key g "command down"; osascript -e 'tell application "System Events" to keystroke "http://127.0.0.1:8099/page"' -e 'tell application "System Events" to key code 36'; sleep 2; shot 09-grabber; osascript -e 'tell application "System Events" to keystroke "w" using command down'; sleep 1
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 3; shot 10-dark
+
