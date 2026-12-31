@@ -69,6 +69,8 @@ public actor Prober {
         /// Nobody has asked for this yet, so it must not cost much: nothing is installed for it, and a sign-in is only
         /// used on sites that have needed it before.
         public var isAhead = false
+        /// It is what the page in the browser is about, so a sign-in may be used for it like after a click.
+        public var isOpened = false
         public init() {}
     }
 
@@ -108,10 +110,10 @@ public actor Prober {
         return .media(try await media(lookup, options: options).info)
     }
 
-    /// Like `look`, for links known to be media. Repeated questions within a few minutes are answered from memory.
+    /// Like `look`, for links known to be media. Repeated questions within an hour are answered from memory.
     func media(_ lookup: Lookup, options: Options = Options(), fresh: Bool = false) async throws -> Details {
         let question = Question(lookup, options)
-        if !fresh, let token = recent[question], let known = details(token), known.created > Date().addingTimeInterval(-600) { return known }
+        if !fresh, let token = recent[question], let known = details(token), known.created > Date().addingTimeInterval(-3600) { return known }
         let before = running[question], task = before?.task ?? Task { [self] in
             defer { running[question] = nil }
             let details = lookup.leadsToStream ? try await stream(lookup, options) : try await page(lookup, options)
@@ -247,7 +249,7 @@ public actor Prober {
                         : FormatPicker(formats: details.formats, duration: details.info.duration, preference: options.preference).qualities()
                 }
                 return details
-            } catch let error as XDMError where error.kind == .needsLogin && !session.isEmpty && !isSignedIn && !options.isAhead {
+            } catch let error as XDMError where error.kind == .needsLogin && !session.isEmpty && !isSignedIn && (!options.isAhead || options.isOpened) {
                 isSignedIn = true
             }
         }

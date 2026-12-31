@@ -53,7 +53,7 @@ globalThis.XDMSites = (() => {
       return link ? new URL(link, 'https://www.reddit.com').href : /\/comments\//.test(here) && here;
     }],
     [['iq.com'], (video, here) => /\/play\//.test(here) && here],
-    [['vimeo.com', 'dailymotion.com', 'twitch.tv', 'soundcloud.com'], (video, here) => here],
+    [['vimeo.com', 'dailymotion.com', 'twitch.tv', 'soundcloud.com'], (video, here) => (video || /\/(videos?|clip)\/|\/\d{6,}/.test(here)) && here],
   ];
 
   const rule = address => {
@@ -129,6 +129,8 @@ globalThis.XDMSites = (() => {
     /** Whether gallery-dl knows the site of a page. */
     hasPhotos: address => { try { return gallerySite(new URL(address).hostname) !== null; } catch { return false; } },
     isKnown: address => rule(address) !== null,
+    /** The address of the video that a page is about, or null if it is about none, such as a start page. */
+    ofPage: here => rule(here)?.(null, here) || null,
     /** The page address of `video`, or null where the site is not known. Without a video: that of the page. */
     link: (video, here) => { const find = rule(here); return find ? find(video, here) || here : null; },
   };

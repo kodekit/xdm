@@ -12,7 +12,7 @@
   const site = new URL(([...location.ancestorOrigins].at(-1) ?? location.origin).replace(/^null$/, 'https://unknown')).hostname;
   const isPhoto = target => target instanceof HTMLImageElement;
   const isOff = target => !settings[isPhoto(target) ? 'photos' : 'button'] || settings.excluded.includes(site) || !chrome.runtime?.id;
-  chrome.storage.local.get(defaults).then(stored => { settings = stored; });
+  chrome.storage.local.get(defaults).then(stored => { settings = { ...stored, isRead: true }; pageChanged(); });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     for (const key in defaults) if (changes[key]) settings[key] = changes[key].newValue ?? defaults[key];
@@ -116,7 +116,7 @@
     for (const type of ['click', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'contextmenu', 'wheel', 'keydown', 'keyup', 'keypress']) {
       host.addEventListener(type, event => { event.stopPropagation(); if (type === 'keydown' && event.key === 'Escape') closeMenu(); }, { passive: true });
     }
-    host.addEventListener('pointerenter', event => { clearTimeout(hideTimer); if (event.isTrusted && !menu) prepare(true); });
+    host.addEventListener('pointerenter', event => { clearTimeout(hideTimer); if (event.isTrusted && !menu) prepare(); });
     host.addEventListener('pointerleave', () => hideSoon());
     return { host, root, pill, label, panel };
   }
@@ -134,7 +134,7 @@
     if (video !== target || address !== prepared.address) {
       ui.label.textContent = nameOf(target);
       clearTimeout(prepared.timer);
-      prepared = { address, timer: setTimeout(prepare, 200) };
+      prepared = { address, timer: setTimeout(prepare, 100) };
     }
     video = target;
     style('display', 'block');
@@ -143,17 +143,35 @@
     if (duration) hideSoon(duration); else clearTimeout(hideTimer);
   }
 
-  // While someone still looks at the video, the app finds out what there is to choose from, so that a click shows it at once.
+  // Before anyone clicks, the app finds out what there is to choose from, so that a click shows it at once.
 
   let prepared = {};
-  function prepare(isClose = false) {
-    const target = video;
+  function prepare(target = video) {
     // Sites with photos soon refuse to answer if they are asked too often, so for those only a click counts.
     if (!target || isPhoto(target) || !settings.ahead || document.hidden || !chrome.runtime?.id) return;
     const query = describe(target);
     if (query.isProtected) return;
-    chrome.runtime.sendMessage({ type: 'ahead', ...query, isClose }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'ahead', ...query }).catch(() => {});
   }
+
+  /** The page of a video is reason enough, before its player is there. Sites that also have posts without videos have to show one. */
+  let opened = null;
+  function prepareForPage(target = null) {
+    const link = window === top ? XDMSites.ofPage(location.href) : null;
+    if (!link || document.hidden || link === opened || !settings.isRead || !settings.ahead || isOff(null)) return;
+    if (!target && XDMSites.hasPhotos(location.href)) return;
+    opened = link;
+    chrome.runtime.sendMessage({ type: 'ahead', ...describe(target), link, hasVideo: true, addresses: [] }).catch(() => {});
+  }
+
+  /** Sites change their address without loading a new page. Whoever only passes through does not stay this long. */
+  let settled = 0;
+  function pageChanged() { clearTimeout(settled); settled = setTimeout(prepareForPage, 300); }
+  globalThis.navigation?.addEventListener('currententrychange', pageChanged);
+  document.addEventListener('visibilitychange', pageChanged);
+  document.addEventListener('loadedmetadata', event => {
+    if (event.target instanceof HTMLVideoElement && isLarge(event.target.getBoundingClientRect())) prepareForPage(event.target);
+  }, true);
 
   function place() {
     if (!video?.isConnected || document.fullscreenElement) return hide();

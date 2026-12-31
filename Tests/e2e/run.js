@@ -359,6 +359,28 @@ const tests = {
       await find(p, 'row', '720p');
       console.log(`      the list came ${Date.now() - start} ms after the pointer set out for the button`);
       assert.equal(lookedUp().filter(l => l.includes('AHEADvideo1')).length, 1);
+      // The page of a video is enough: no player, no pointer, no click. So is the next one without loading a page.
+      const address = id => `https://www.youtube.com/watch?v=${id}`, asked = id => lookedUp().filter(l => l === address(id)).length;
+      const opened = await open(address('OPENEDvide1'), video());
+      await until('the look at the page', () => asked('OPENEDvide1') === 1);
+      await opened.evaluate(() => history.pushState({}, '', '/watch?v=NEXTONEvid1'));
+      await until('the look at the next page', () => asked('NEXTONEvid1') === 1);
+      await opened.evaluate(src => { document.querySelector('video').src = src; }, `${base}/media/clip.mp4`);
+      await sleep(1200);
+      await browser.stopBackground();
+      await opened.bringToFront();
+      const pill = await (async () => { const b = await opened.locator('video').boundingBox(); await opened.mouse.move(b.x + 100, b.y + 100); await opened.mouse.move(b.x + 130, b.y + 110, { steps: 3 }); await sleep(150); await opened.mouse.move(b.x + 135, b.y + 112); return find(opened, 'pill'); })();
+      const clicked = Date.now();
+      await opened.mouse.click(pill.x, pill.y);
+      await find(opened, 'row', '720p');
+      const took = Date.now() - clicked;
+      console.log(`      the list came ${took} ms after a click`);
+      assert.ok(took < 500, `the list took ${took} ms`);
+      assert.equal(asked('NEXTONEvid1'), 1);
+      const start2 = lookedUp().length;
+      await open('https://www.youtube.com/', video());
+      await sleep(900);
+      assert.equal(lookedUp().length, start2, 'a start page is about no video');
       // A video that starts to play is enough; the pointer may still be elsewhere.
       const watch = await open('https://www.youtube.com/watch?v=PLAYSvideo1', video(`muted src="${base}/media/clip.mp4"`));
       await watch.evaluate(() => { document.querySelector('video').play(); });

@@ -51,8 +51,8 @@ After an update of XDM, click the round arrow on XDM's card in `chrome://extensi
 
 ## Use
 
-Move the pointer over a video, click **Download**, pick a quality. XDM looks them up while the pointer rests on the
-video, so the list is usually ready. *Original formats* at the end shows every track the site has, each as it is.
+Move the pointer over a video, click **Download**, pick a quality. XDM looks them up as soon as the page is open or
+the video plays, so the list is there at once. *Original formats* at the end shows every track the site has, each as it is.
 
 On sites with photos, move the pointer over one and click **Photos**. The list has every file of the post, and *All files* at the
 top puts them into a folder. For everything on a page, such as a profile or a search, open that page and click XDM in the toolbar.
@@ -138,8 +138,8 @@ XDM talks to the sites you download from, to the sources of its tools listed bel
 cookies only when a site asks for a sign-in, and removes them as soon as the download is done; *Settings → Sign-ins* turns that
 off. Sign-ins you keep are stored in a file only you can read. Anyone who has these cookies can use your account.
 
-*Fetch the qualities in advance* in the extension means that XDM reads the page of a video you play or point at. It can be
-turned off there.
+*Fetch the qualities in advance* in the extension means that XDM reads the page of a video you open, play or point at. If
+the site asks for a sign-in, it only gets it for the video the open page is about. It can be turned off there.
 
 ## Build it yourself
 

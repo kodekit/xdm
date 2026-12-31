@@ -39,18 +39,19 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 - **YTDLP, GalleryDL** each translate one tool into the same description of what there is. An **Errand** is what they
   get: the link, the sign-in, the options.
 - **Prober** answers "what is behind this link?" once for the menu and once for the download, from the same lookup, which it
-  remembers for ten minutes. That is what makes looking ahead worthwhile.
+  remembers for an hour. That is what makes looking ahead worthwhile.
 - **FormatPicker** puts a few rows a person can choose from on top of the up to a hundred formats a site has.
 - **DownloadManager** is the single owner of the list. The windows and the command line only see snapshots of it.
 - **xdm-host** uses nothing but the C library. Chrome keeps one running while the extension talks to the app.
 
 ## How a video gets from the page to the disk
 
-1. A video starts to play, or the pointer rests on it. `content.js` shows the button.
-2. A moment later `background.js` asks the app what there is: for the address of the post the video belongs to on a site
-   yt-dlp knows, elsewhere for the video's own address or the streams the tab has loaded. One such question at a time, the
-   latest first, and none that starts a tool on a site nobody knows.
-3. A click asks the same again, and the app answers from memory.
+1. The page of a video opens, a video starts to play, or the pointer rests on one. `content.js` shows the button in the last two
+   cases, and in all of them `background.js` asks the app what there is: for the address of the post the video belongs to on a
+   site yt-dlp knows, elsewhere for the video's own address or the streams the tab has loaded, and for the page if there is
+   nothing else. One such question at a time, the latest first. In feeds only what plays or is pointed at counts.
+2. The answer stays with the extension for an hour (`answers`), and with the app.
+3. A click opens the list from there. If the question is still under way, it waits for that one.
 4. Menu rows are labels only; the page never learns addresses or cookies.
 5. The choice goes back with the lookup's token. The download starts without a second lookup.
 6. Picture and sound arrive in parallel, FFmpeg joins them without re-encoding, and the file moves to its folder.
