@@ -2,7 +2,6 @@ name: macOS Tahoe (Intel)
 on:
   push:
     paths-ignore: ['**.md', 'docs/**']
-    branches-ignore: ['claude/project-thread-g3i36h'] # temporary
   workflow_dispatch:
 permissions: { contents: read }
 jobs:

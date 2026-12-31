@@ -94,8 +94,9 @@ soon refuse whoever asks too often.
 
 `MainWindow` puts the parts together: `Sidebar`, `TabBar`, the list (`ListController`, with the cells in `Rows.swift`), `Inspector`,
 `ActivityPanel`, and the pages `SchedulerPane`, `QueuesPane` and `SettingsPage`. Details, speed and pages are made when they are first
-shown. `Look.swift` holds what they are made of: layers and system colours, no pictures. The history behind the graph is one number
-for each of the last 180 seconds, taken only while the window is open and something is running.
+shown. The window must not ask macOS for the app's icon, which can hold it up while it opens; the one in the title is drawn.
+`Look.swift` holds what they are made of: layers and system colours, no pictures. The history behind the graph is one number for
+each of the last 180 seconds, taken only while the window is open and something is running.
 
 *New Download* takes one link or many, so the design's extra button *Add URL* would have done the same and was left out.
 
@@ -109,11 +110,12 @@ for each of the last 180 seconds, taken only while the window is open and someth
 | | MB |
 | --- | --- |
 | In the background, idle | 5.2 to 6.6 |
+| With three downloads over 24 connections and the window open | 7.4 to 8.0 |
 | Downloading 3 GB at full speed | 6.2 |
 | Looking up a Facebook video, downloading and joining it | 6.3, for a moment 9.0 |
-| The window process with the list | 18 to 23 |
-| The window process after every window was open | 52 |
-| 20 seconds after the last window was closed | 6.3 |
+| The window process with the list, details and graph | 35 |
+| The window process after every page was open | 60 |
+| 20 seconds after the last window was closed | 7.1 |
 
 While yt-dlp, gallery-dl or FFmpeg run, they are programs of their own with their own memory.
 
