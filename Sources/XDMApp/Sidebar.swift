@@ -82,9 +82,8 @@ final class Sidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
         case .heading(let title):
-            let button = FlatButton(title, nil, size: 12, weight: .semibold), box = NSView()
+            let button = FlatButton(title, nil, size: 12, weight: .semibold, symbolSize: 9), box = NSView()
             button.image = .symbol(closed.contains(title) ? "chevron.right" : "chevron.down", closed.contains(title) ? "closed" : "open")
-            button.symbolConfiguration = .init(pointSize: 9, weight: .bold)
             (button.imagePosition, button.contentTintColor, button.alignment) = (.imageTrailing, .secondaryLabelColor, .left)
             button.whenUsed { [weak self] in self?.toggle(title) }
             button.translatesAutoresizingMaskIntoConstraints = false

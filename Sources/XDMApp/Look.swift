@@ -36,39 +36,44 @@ class Card: NSView {
 /// What lies behind the cards: the desktop, blurred, with a breath of colour.
 @MainActor
 final class Backdrop: NSVisualEffectView {
-    private final class Tint: NSView {
-        override func makeBackingLayer() -> CALayer {
-            let layer = CAGradientLayer()
-            (layer.startPoint, layer.endPoint) = (CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 0))
-            return layer
-        }
-        override var wantsUpdateLayer: Bool { true }
-        override func updateLayer() {
-            let strength = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.10 : 0.16
-            (layer as? CAGradientLayer)?.colors = [NSColor.systemBlue, .systemIndigo, .systemPurple, .systemPink].map { $0.withAlphaComponent(strength).cgColor }
-        }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
+    private let colours = CAGradientLayer()
 
     init() {
         super.init(frame: .zero)
         (material, blendingMode, state) = (.underWindowBackground, .behindWindow, .followsWindowActiveState)
-        let tint = Tint()
-        tint.wantsLayer = true
+        let tint = Flipped()
+        (tint.layer, tint.wantsLayer) = (colours, true)
+        (colours.startPoint, colours.endPoint) = (CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1))
         fill(with: tint)
+        paint()
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
+    private func paint() {
+        let strength = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.13 : 0.2
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            colours.colors = [NSColor.systemBlue, .systemIndigo, .systemPurple, .systemPink].map { $0.withAlphaComponent(strength).cgColor }
+        }
+    }
 }
 
-/// A button that draws its own background and shows when the pointer is on it.
+/// A button that draws itself and shows when the pointer is on it. macOS places symbols by their shape, which makes a row of
+/// buttons uneven; here they are all in the same place.
 @MainActor
 class FlatButton: NSButton {
     var fill: NSColor? { didSet { needsDisplay = true } }
+    var titleColor: NSColor? { didSet { needsDisplay = true } }
     var radius: CGFloat = 7
     var hasBorder = false
+    private var symbolSize: CGFloat, symbolWeight: NSFont.Weight = .medium
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
 
-    init(_ title: String, _ symbol: String? = nil, size: CGFloat = 13, weight: NSFont.Weight = .regular) {
+    init(_ title: String, _ symbol: String? = nil, size: CGFloat = 13, weight: NSFont.Weight = .regular, symbolSize: CGFloat? = nil) {
+        self.symbolSize = symbolSize ?? size
         super.init(frame: .zero)
         self.title = title
         isBordered = false
@@ -77,12 +82,9 @@ class FlatButton: NSButton {
         if let symbol {
             image = .symbol(symbol, title)
             imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-            symbolConfiguration = .init(pointSize: size, weight: .medium)
-            imageHugsTitle = true
         }
     }
     required init?(coder: NSCoder) { fatalError("not used") }
-    /// Otherwise the shape of the picture would move the button.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override func updateTrackingAreas() {
@@ -93,6 +95,16 @@ class FlatButton: NSButton {
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
+    private func text(_ color: NSColor) -> NSAttributedString { NSAttributedString(string: title, attributes: [.font: font ?? .systemFont(ofSize: 13), .foregroundColor: color]) }
+    private var gap: CGFloat { title.isEmpty || image == nil ? 0 : 6 }
+    /// Symbols are drawn in the middle of a square, however wide they are.
+    private var slot: CGFloat { image == nil ? 0 : symbolSize * 1.35 }
+
+    override var intrinsicContentSize: NSSize {
+        let size = title.isEmpty ? .zero : text(.labelColor).size()
+        return imagePosition == .imageAbove ? NSSize(width: size.width + 12, height: 46) : NSSize(width: ceil(slot + gap + size.width) + 8, height: max(slot, ceil(size.height)) + 6)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         if let fill { fill.setFill(); shape.fill() }
@@ -101,7 +113,23 @@ class FlatButton: NSButton {
             shape.fill()
         }
         if hasBorder { NSColor.line.setStroke(); shape.stroke() }
-        super.draw(dirtyRect)
+
+        let strength: CGFloat = isEnabled ? 1 : 0.35, tint = contentTintColor ?? .labelColor
+        let words = title.isEmpty ? nil : text((titleColor ?? tint).withAlphaComponent(strength)), size = words?.size() ?? .zero
+        func drawSymbol(at centre: NSPoint) {
+            guard let picture = image?.withSymbolConfiguration(.init(pointSize: symbolSize, weight: symbolWeight).applying(.init(paletteColors: [tint.withAlphaComponent(strength)]))) else { return }
+            let box = picture.alignmentRect, whole = picture.size
+            picture.draw(in: NSRect(x: (centre.x - box.width / 2 - box.minX).rounded(), y: (centre.y - whole.height / 2).rounded(), width: whole.width, height: whole.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        func y(_ fromTop: CGFloat, _ height: CGFloat) -> CGFloat { isFlipped ? fromTop : bounds.height - fromTop - height }
+        if imagePosition == .imageAbove {
+            drawSymbol(at: NSPoint(x: bounds.midX, y: y(17, 0)))
+            words?.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: y(bounds.height - size.height - 5, size.height)))
+        } else {
+            let whole = slot + gap + size.width, start = alignment == .left ? 4 : max(2, (bounds.width - whole) / 2), isTrailing = imagePosition == .imageTrailing
+            if image != nil { drawSymbol(at: NSPoint(x: isTrailing ? start + size.width + gap + slot / 2 : start + slot / 2, y: bounds.midY)) }
+            words?.draw(at: NSPoint(x: isTrailing ? start : start + slot + gap, y: bounds.midY - size.height / 2))
+        }
     }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill() }
@@ -133,7 +161,7 @@ final class TabBar: Card {
     init(_ items: [(title: String, symbol: String)], height: CGFloat = 34, size: CGFloat = 13, label: String) {
         super.init()
         for (n, item) in items.enumerated() {
-            let tab = Tab(" " + item.title, item.symbol, size: size, weight: .medium)
+            let tab = Tab(item.title, item.symbol, size: size, weight: .medium)
             tab.whenUsed { [weak self] in self?.choose(n) }
             tab.setAccessibilityRole(.radioButton)
             tab.setAccessibilityLabel(item.title)
@@ -207,7 +235,7 @@ class Flipped: NSView {
 func scroller(_ content: NSView) -> NSScrollView {
     let scroll = NSScrollView()
     scroll.documentView = content
-    (scroll.hasVerticalScroller, scroll.autohidesScrollers, scroll.drawsBackground, scroll.borderType) = (true, true, false, .noBorder)
+    (scroll.hasVerticalScroller, scroll.autohidesScrollers, scroll.drawsBackground, scroll.borderType, scroll.scrollerStyle) = (true, true, false, .noBorder, .overlay)
     return scroll
 }
 

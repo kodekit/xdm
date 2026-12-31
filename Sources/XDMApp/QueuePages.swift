@@ -84,7 +84,7 @@ final class QueuesPane: Pane, NSTableViewDataSource, NSTableViewDelegate, NSText
     private struct Row: Equatable { var queue: DownloadQueue, running = 0, waiting = 0, paused = 0 }
 
     override func build() {
-        for (id, title, width) in [("name", "Queue", 150), ("running", "Running", 60), ("waiting", "Queued", 60), ("paused", "Paused", 60), ("limit", "At Once", 90), ("hours", "Hours", 130)] as [(String, String, CGFloat)] {
+        for (id, title, width) in [("name", "Queue", 130), ("running", "Running", 60), ("waiting", "Queued", 60), ("paused", "Paused", 60), ("limit", "At Once", 90), ("hours", "Hours", 160)] as [(String, String, CGFloat)] {
             let column = NSTableColumn(identifier: .init(id))
             (column.title, column.width) = (title, width)
             table.addTableColumn(column)
@@ -153,7 +153,7 @@ final class QueuesPane: Pane, NSTableViewDataSource, NSTableViewDelegate, NSText
         case "hours":
             let hours = entry.queue.schedule
             func clock(_ minutes: Int) -> String { (Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()).formatted(date: .omitted, time: .shortened) }
-            return plain(hours.isOn ? clock(hours.start) + " – " + clock(hours.stop) : "Always")
+            return plain(!hours.isOn ? "Always" : hours.start == hours.stop ? "All day" : clock(hours.start) + " – " + clock(hours.stop))
         case "running": return plain("\(entry.running)")
         case "waiting": return plain("\(entry.waiting)")
         default: return plain("\(entry.paused)")

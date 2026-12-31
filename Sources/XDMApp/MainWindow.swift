@@ -37,7 +37,7 @@ final class MainWindow: NSWindowController {
 
     init(list: ListController) {
         self.list = list
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init(window: window)
         window.title = "XDM"
         (window.titlebarAppearsTransparent, window.titleVisibility) = (true, .hidden)
@@ -46,7 +46,7 @@ final class MainWindow: NSWindowController {
         window.minSize = NSSize(width: 860, height: 520)
         window.contentViewController = Host(list) { [weak self] in self?.arrange() }
         build(in: window.contentView!)
-        window.setContentSize(NSSize(width: 1280, height: 780))
+        window.setContentSize(NSSize(width: 1360, height: 800))
         window.center()
         window.setFrameAutosaveName("Main4")
         window.initialFirstResponder = list.table
@@ -121,9 +121,8 @@ final class MainWindow: NSWindowController {
     }
 
     private func makeTop() -> NSView {
-        let new = FlatButton(" New Download", "plus", weight: .semibold), more = FlatButton("", "chevron.down", size: 11, weight: .semibold)
+        let new = FlatButton("New Download", "plus", weight: .semibold), more = FlatButton("", "chevron.down", size: 11, weight: .semibold)
         for button in [new, more] { (button.fill, button.contentTintColor) = (.controlAccentColor, .white) }
-        new.attributedTitle = NSAttributedString(string: " New Download", attributes: [.foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
         new.toolTip = "Add one or more links (⌘N)"
         new.whenUsed { [weak self] in self?.list.addDownload(nil) }
         more.setAccessibilityLabel("More ways to add downloads")
@@ -133,9 +132,9 @@ final class MainWindow: NSWindowController {
         add.spacing = 1
 
         func tool(_ title: String, _ symbol: String, _ tip: String, _ color: NSColor? = nil, action: Selector? = nil, _ body: (() -> Void)? = nil) -> NSView {
-            let button = FlatButton(title, symbol, size: 11, weight: .medium)
+            let button = FlatButton(title, symbol, size: 11, weight: .medium, symbolSize: 15)
             (button.imagePosition, button.fill, button.hasBorder, button.toolTip, button.contentTintColor) = (.imageAbove, .button, true, tip, color)
-            button.symbolConfiguration = .init(pointSize: 14, weight: .semibold)
+            button.titleColor = .labelColor
             NSLayoutConstraint.activate([button.widthAnchor.constraint(equalToConstant: 68), button.heightAnchor.constraint(equalToConstant: 48)])
             if let action {
                 (button.target, button.action) = (list, action)

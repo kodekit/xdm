@@ -94,6 +94,7 @@ final class Inspector: Card {
         add("Queue", queue)
         add("Category", category)
         (grid.rowSpacing, grid.columnSpacing, grid.rowAlignment) = (9, 8, .firstBaseline)
+        grid.column(at: 1).xPlacement = .fill
         let more = NSButton(title: "Name, Link and Folder…", target: nil, action: nil).whenUsed { [weak self] in self?.list.showProperties(nil) }
         more.controlSize = .small
         more.toolTip = "Change the name, the link or the folder"

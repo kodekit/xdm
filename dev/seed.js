@@ -1,7 +1,7 @@
 // Temporary: a list and a slow server for pictures of the window.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const home = process.argv[2], dl = process.argv[3]; fs.mkdirSync(home, { recursive: true }); fs.mkdirSync(dl, { recursive: true });
-const files = { 'ubuntu-24.04.3-desktop-amd64.iso': [158e6, 0.9e6], 'Holiday.Film.2026.4K.mkv': [223e6, 0.7e6], 'WebDev_Toolkit.zip': [61e6, 0.3e6] };
+const files = { 'ubuntu-24.04.3-desktop-amd64.iso': [158e6, 0.35e6], 'Holiday.Film.2026.4K.mkv': [223e6, 0.3e6], 'WebDev_Toolkit.zip': [61e6, 0.12e6] };
 http.createServer((q, r) => {
   const name = decodeURIComponent(q.url.slice(1));
   if (name === 'page') { r.setHeader('Content-Type', 'text/html'); return r.end('<a href="/a/manual.pdf">m</a><a href="/a/tool-1.2.dmg">t</a><a href="/a/source.tar.gz">s</a><img src="/a/logo.png"><a href="/a/talk.mp4">v</a>'); }

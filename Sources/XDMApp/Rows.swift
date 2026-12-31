@@ -9,11 +9,11 @@ enum Column: String, CaseIterable {
         switch self {
         case .check: return ("", 26, 26)
         case .name: return ("File Name", 260, 150)
-        case .size: return ("Size", 76, 66)
-        case .progress: return ("Progress", 170, 130)
-        case .speed: return ("Speed", 80, 72)
-        case .left: return ("Time Left", 76, 66)
-        case .folder: return ("Save To", 120, 80)
+        case .size: return ("Size", 70, 60)
+        case .progress: return ("Progress", 156, 130)
+        case .speed: return ("Speed", 78, 70)
+        case .left: return ("Time Left", 70, 62)
+        case .folder: return ("Save To", 104, 70)
         case .act: return ("", 30, 30)
         }
     }
@@ -79,7 +79,7 @@ final class NameCell: NSTableCellView {
 @MainActor
 final class ProgressCell: NSTableCellView {
     private let mark = NSImageView(), state = label(size: 12.5, isNumber: true), bar = SegmentBar()
-    private var shown = ""
+    private var shown = "?"
 
     init() {
         super.init(frame: .zero)
@@ -165,13 +165,12 @@ final class CheckCell: NSTableCellView {
 /// The one thing that a download most likely needs next.
 @MainActor
 final class ActCell: NSTableCellView {
-    private let button = FlatButton("", nil)
+    private let button = FlatButton("", nil, symbolSize: 12)
     var onButton: () -> Void = {}
     init() {
         super.init(frame: .zero)
         identifier = Column.act.id
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         button.contentTintColor = .secondaryLabelColor
         button.refusesFirstResponder = true
         button.whenUsed { [weak self] in self?.onButton() }

@@ -140,7 +140,7 @@ private final class Graph: NSView {
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
         let grid = NSBezierPath()
         for n in 0...4 {
-            let y = area.minY + area.height * CGFloat(n) / 4, text = (n == 0 ? "0" : Format.speed(top * Double(n) / 4)) as NSString, size = text.size(withAttributes: style)
+            let y = area.minY + area.height * CGFloat(n) / 4, text = (n == 0 ? "0" : Format.speed(top * Double(n) / 4).replacingOccurrences(of: ".00 ", with: " ").replacingOccurrences(of: ".0 ", with: " ")) as NSString, size = text.size(withAttributes: style)
             grid.move(to: NSPoint(x: area.minX, y: y)); grid.line(to: NSPoint(x: area.maxX, y: y))
             text.draw(at: NSPoint(x: area.minX - 8 - size.width, y: y - size.height / 2), withAttributes: style)
         }

@@ -34,7 +34,7 @@ final class ListController: NSViewController {
             new.headerCell.alignment = column.isNumber ? .right : .left
             table.addTableColumn(new)
         }
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.columnAutoresizingStyle = .noColumnAutoresizing
         table.style = .plain
         (table.rowHeight, table.intercellSpacing, table.backgroundColor) = (42, NSSize(width: 6, height: 0), .clear)
         (table.gridStyleMask, table.gridColor) = (.solidHorizontalGridLineMask, .line)
@@ -59,6 +59,7 @@ final class ListController: NSViewController {
         everything.sizeToFit()
         everything.setFrameOrigin(NSPoint(x: 9, y: 6))
         table.headerView?.addSubview(everything)
+        table.cornerView = nil
 
         link.whenUsed { [weak self] in self?.getFromPage() }
         get.whenUsed { [weak self] in self?.getFromPage() }
@@ -83,6 +84,8 @@ final class ListController: NSViewController {
             empty.widthAnchor.constraint(lessThanOrEqualTo: card.widthAnchor, constant: -40),
         ])
         view = card
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(widthChanged), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         model.observe { [weak self] in if let self, isInView { refresh() } }
     }
 
@@ -93,11 +96,13 @@ final class ListController: NSViewController {
         refresh()
     }
 
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        // The least important column makes room for the name.
-        let isNarrow = view.bounds.width < 700, column = table.tableColumn(withIdentifier: Column.folder.id)
-        if column?.isHidden != isNarrow { column?.isHidden = isNarrow; table.sizeToFit() }
+    /// The name gets the room that the others leave. The least important column goes if that is too little.
+    @objc private func widthChanged() {
+        guard let room = table.enclosingScrollView?.contentView.bounds.width, room > 100, let folder = table.tableColumn(withIdentifier: Column.folder.id) else { return }
+        if folder.isHidden != (room < 780) { folder.isHidden = room < 780 }
+        let others = table.tableColumns.filter { !$0.isHidden && $0.identifier != Column.name.id }.reduce(0) { $0 + $1.width + table.intercellSpacing.width }
+        let width = max(Column.name.look.least, room - others - table.intercellSpacing.width)
+        if let name = table.tableColumn(withIdentifier: Column.name.id), abs(name.width - width) > 0.5 { name.width = width }
     }
 
     private func toTop() { if isViewLoaded, !rows.isEmpty { table.scrollRowToVisible(0) } }
