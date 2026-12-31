@@ -2,6 +2,11 @@
 
 ## 4.0.1
 
+- **Fixed**: wetv.vip. The site was rebuilt and yt-dlp could no longer read its pages. XDM now helps yt-dlp with them, so every quality the
+  site gives you is listed, and a series as a whole.
+- **New**: XDM's own stream engine also finds playlists (m3u8) that a site hides in the middle of its answers, as JSON or in a script. It
+  works by itself on any site, also where yt-dlp fails.
+- **Fixed**: some videos were called HDR although they are not.
 - **Changed**: the dark window is the neutral grey of other Mac apps, without a blue or purple tint, and what is chosen is grey with
   white text.
 - **Fixed**: *New Download* is as wide as the sidebar, the buttons begin where the list begins, and the search field is above the details.

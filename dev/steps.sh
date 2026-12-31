@@ -7,3 +7,4 @@ key 5 "command down"; shot 06-queues
 key 6 "command down"; shot 07-settings
 key 1 "command down"
 osascript -e "tell application \"System Events\" to tell (first process whose unix id is $P) to set size of window 1 to {860, 600}"; sleep 2; shot 11-small
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false'; sleep 2; shot 12-light-small

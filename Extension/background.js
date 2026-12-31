@@ -36,8 +36,15 @@ async function look(query, sender, menu, send) {
   query = behindAd(query, sender);
   const { tab, frame, candidates } = await (menu.meant = videosMeant(query, sender));
   const onProgress = ({ name, fraction }) => send({ type: 'progress', name, fraction });
-  const inspectAll = candidates => Promise.all(candidates.map(c => inspect(c, tab.id, { onProgress }).catch(error => ({ ...c, error }))));
+  const inspectAll = async candidates => {
+    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { onProgress }).catch(error => ({ ...c, error }))));
+    // Of what the page was only told about, just the video that plays is meant.
+    // It may have been told twice, for example the address of the playlist and its text, or several servers.
+    const seen = new Set(), isNew = c => { const key = JSON.stringify([Math.round(lengthOf(c)), c.reply.media?.qualities.map(q => q.label)]); return !seen.has(key) && !!seen.add(key); };
+    return looked.filter(c => !c.isHint || c.error || (!query.duration || near(lengthOf(c), query.duration)) && isNew(c));
+  };
   const looked = await inspectAll(candidates);
+  if (candidates.some(c => c.isHint) && !looked.some(c => c.reply)) looked.unshift(...await inspectAll(await candidatesFor({ ...query, tool: 'yt-dlp' }, tab, frame, sender.documentId)));
   let found = arrange(looked.filter(c => c.reply), query);
   if (!found.length && query.link && query.tool === 'yt-dlp' && query.duration && !['drm', 'missing', 'unavailable', 'closed'].includes(looked[0].error.kind)) {
     // yt-dlp is stuck on a site it should know. What the player itself loaded may still do.
@@ -76,7 +83,8 @@ async function candidatesFor(query, tab, frame, document) {
   if (query.link) return [await ofPage(query.link)];
   if (tool) return [await ofPage(frame)];
 
-  const all = await streamsIn(tab.id), own = all.filter(s => s.document === document || !s.document);
+  // What the page has loaded comes first. Playlists it was only told about count if there is nothing else.
+  const known = await streamsIn(tab.id), loaded = known.filter(s => !s.isHint), all = loaded.some(s => s.kind !== 'file') ? loaded : known, own = all.filter(s => s.document === document || !s.document);
   const streams = query.all || !own.length ? all : own;
   const direct = (query.addresses ?? []).slice(0, 12).map(({ url, height }) => ({ kind: 'file', ...all.find(s => s.url === url), url, height })).sort((a, b) => (b.height ?? 0) - (a.height ?? 0));
   const lists = streams.filter(s => s.kind !== 'file').slice(0, query.all ? 8 : 5);
@@ -86,7 +94,7 @@ async function candidatesFor(query, tab, frame, document) {
   if (!chosen.length) return query.all && !query.hasVideo ? [] : [await ofPage(frame)];
   // What the page sent is best. It is not always known, for example if the page itself found the playlist somewhere.
   const sent = async s => s.headers ? { headers: s.headers } : { headers: headersFor(frame), cookies: await cookiesFrom(frame, s.url) };
-  return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, height: s.height, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
+  return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, height: s.height, isHint: s.isHint, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 
 async function inspect(candidate, tab, { quiet, opened, onProgress } = {}) {

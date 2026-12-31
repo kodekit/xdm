@@ -132,7 +132,8 @@ final class MainWindow: NSWindowController {
         more.whenUsed { [weak self, weak more] in if let self, let more { addMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: more.isFlipped ? more.bounds.height + 4 : -4), in: more) } }
         NSLayoutConstraint.activate([new.heightAnchor.constraint(equalToConstant: 36), more.widthAnchor.constraint(equalToConstant: 32), more.heightAnchor.constraint(equalToConstant: 36)])
         let add = NSStackView(views: [new, more])
-        add.spacing = 1
+        (add.spacing, add.distribution) = (1, .fill)
+        new.setContentHuggingPriority(.init(1), for: .horizontal)
         add.widthAnchor.constraint(equalToConstant: Self.sidebarWidth).isActive = true
 
         func tool(_ title: String, _ symbol: String, _ tip: String, _ color: NSColor? = nil, action: Selector? = nil, _ body: (() -> Void)? = nil) -> NSView {

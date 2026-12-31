@@ -150,7 +150,9 @@ public actor Toolbox {
     /// Runs a module with nothing around it: no settings, packages or folders of another Python get in.
     /// gallery-dl 1.32 forgets where to write when a page leads to further ones, as every profile does, and it has to answer
     /// line by line (`output.jsonl`). It is told here, which does nothing once that is repaired.
-    private static let launcher = """
+    /// yt-dlp 2026.12.12 cannot read the pages of wetv.vip since the site was rebuilt, only the videos. What it needs from
+    /// the page is taken from the part meant for search engines, if its own way fails.
+    private static let launcher = #"""
         import runpy, sys, warnings
         warnings.filterwarnings("ignore", message=".*in sys.modules after import")
         folders, module, name = sys.argv[1:4]
@@ -166,8 +168,35 @@ public actor Toolbox {
                 DataJob.out = out
             except (ImportError, AttributeError):
                 pass
+        if module == "yt_dlp" and any("wetv.vip/" in word for word in sys.argv):
+            try:
+                import json, re
+                from yt_dlp.extractor.tencent import WeTvBaseIE as Site
+                from yt_dlp.utils import parse_duration
+                read, clean = Site._get_webpage_metadata, Site._get_clean_title
+                def metadata(self, page, id):
+                    try:
+                        found = read(self, page, id)
+                        if found:
+                            return found
+                    except Exception:
+                        pass
+                    parts = {}
+                    for text in re.findall(r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', page, re.S):
+                        for part in (self._parse_json(text, id, fatal=False) or {}).get("@graph") or []:
+                            parts.setdefault(part.get("@type"), part)
+                    series, episode, video = (parts.get(kind) or {} for kind in ("TVSeries", "TVEpisode", "VideoObject"))
+                    links = re.findall(r'/play/%s(?:-[^/"?\\]*)?/(\w+)' % re.escape(id), page)
+                    return {"coverInfo": {"title": series.get("name"), "description": series.get("description")},
+                            "videoInfo": {"duration": parse_duration(video.get("duration")), "episode": episode.get("episodeNumber")},
+                            "videoList": [{"vid": link} for link in dict.fromkeys(links)]}
+                def title(self, text):
+                    return clean(self, re.sub(r"\s+(Watch Free\b|Eng Sub \|).*", "", text) if text else text)
+                Site._get_webpage_metadata, Site._get_clean_title = metadata, title
+            except (ImportError, AttributeError):
+                pass
         runpy.run_module(module, run_name="__main__")
-        """
+        """#
 
     private func command(_ tool: Tool, in folder: URL) throws -> Command {
         // gallery-dl leaves some videos to yt-dlp.

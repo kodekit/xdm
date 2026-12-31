@@ -36,6 +36,10 @@ const routes = {
   '/hidden': () => page('Hidden', video(), `${fromMemory} const x = new XMLHttpRequest(); x.open('GET', '/api/play?id=1'); x.responseType = 'arraybuffer'; x.send();`),
   '/foreign': () => page('Foreign', video(), `${fromMemory} fetch(location.origin.replace('127.0.0.1', 'localhost') + '/api/foreign').then(r => r.text());`),
   '/built': () => page('Built', video(), `${fromMemory} URL.createObjectURL(new Blob([${JSON.stringify(master('/media/fmp4/'))}]));`),
+  // The page is told where the playlist is, by a script that calls it, among other videos, and never loads it itself.
+  '/told': () => page('Told', video(), `${fromMemory} window.answered = () => {}; document.head.append(Object.assign(document.createElement('script'), { src: '/api/info?otype=json&callback=answered' }));`),
+  '/spelled': () => page('Spelled', video(), `${fromMemory} fetch('/api/spelled').then(r => r.json());`),
+  '/json': () => page('Json', video(), `${fromMemory} fetch('/api/info').then(r => r.json());`),
   '/direct': () => page('Direct', video('src="/media/clip.mp4" controls')),
   '/one': () => page('One of several', video('src="/media/video.mp4" controls')),
   '/other': () => page('Other', video('src="/media/clip.mp4"')),
@@ -68,6 +72,13 @@ const server = http.createServer((req, res) => {
     if (used.has(pathname)) { res.writeHead(403); return res.end(); }
     used.add(pathname);
     return send(master('/media/fmp4/'), 'text/plain');
+  }
+  if (pathname === '/api/spelled') return send(JSON.stringify({ data: { list: master(''), hosts: [{ url: `${base}/media/fmp4/` }] } }), 'application/json');
+  if (pathname === '/api/info') {
+    const info = JSON.stringify({ other: { hls: `${base}/media/long.m3u8` }, subtitles: [{ url: `${base}/media/fmp4/en.vtt.m3u8` }],
+      servers: ['fmp4', 'mirror'].map(name => ({ url: `${base}/media/${name}/`, hls: { name: 'all.m3u8', path: 'all.m3u8?ver=4' } })), text: master('') });
+    // Written out, too: that has to be the same video, and not a second one.
+    return req.url.includes('callback=') ? send(`answered(${info})`, 'application/javascript') : send(info, 'application/json');
   }
   if (pathname === '/api/foreign') return send(master('/media/fmp4/'), 'text/plain');
   if (pathname === '/get/big.zip') return send(big, 'application/zip', { 'Content-Disposition': 'attachment; filename="big file.zip"' });
@@ -183,6 +194,17 @@ const tests = {
     await openMenu(p);
     await click(p, await find(p, 'row', 'MP3'));
     await arrived('Built.mp3');
+  },
+  async 'playlist named in an answer of the site'(open) {
+    for (const [address, name] of [['/told', 'Told'], ['/json', 'Json'], ['/spelled', 'Spelled']]) {
+      const p = await open(address);
+      await openMenu(p);
+      await find(p, 'row', '1080p');
+      assert.deepEqual((await rows(p)).map(r => r.split(' ')[0]), ['1080p', '720p', '360p', 'M4A', 'MP3', '4'], 'only the video that plays, and once');
+      await click(p, await find(p, 'row', '360p'));
+      await arrived(`${name}.mp4`);
+      assert.ok(!seen.some(r => /mirror|vtt/.test(r.path)));
+    }
   },
   async 'plain video file'(open) {
     const p = await open('/direct');
@@ -566,6 +588,7 @@ const tests = {
       ['https://www.facebook.com/somepage', near('/somepage/videos/456/'), 'https://www.facebook.com/somepage/videos/456/'],
       ['https://www.facebook.com/share/r/AbC1/', 'VIDEO', 'https://www.facebook.com/share/r/AbC1/'],
       ['https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us', 'VIDEO', 'https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us'],
+      ['https://wetv.vip/en/play/abc123/x0012ab-EP1', 'VIDEO', 'https://wetv.vip/en/play/abc123/x0012ab-EP1'],
       ['https://x.com/home', near('/someone/status/42/analytics'), 'https://x.com/someone/status/42'],
       ['https://x.com/someone/status/43/video/1', 'VIDEO', 'https://x.com/someone/status/43/video/1'],
       ['https://www.tiktok.com/foryou', '<div id="xgwrapper-0-7234567"><div>VIDEO</div></div>', 'https://www.tiktok.com/@/video/7234567'],

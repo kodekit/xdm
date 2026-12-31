@@ -71,6 +71,12 @@ frame only covers the video, the script in it tells the page where the pointer i
 
 If yt-dlp fails on a site it should know, the streams the tab has loaded are offered instead.
 
+XDM's own way to a stream has three steps, each for what the one before does not see: `streams.js` watches for playlists by address and
+type, `hook.js` looks at the beginning of what the page reads, and then for playlists named or written out inside JSON and scripts that
+call the page (JSONP). The last are only hints, since a site also talks about other videos: they count if nothing was loaded, and if
+their length is that of the video that plays. `StreamDownload` does the rest: parallel pieces, AES-128, TS and fMP4, joined without
+re-encoding. Protected streams (DRM) are refused.
+
 ## How a photo is found
 
 `galleries.js` lists the sites gallery-dl knows (`scripts/gallery-sites.py` makes it). `sites.js` finds the address of the post: the

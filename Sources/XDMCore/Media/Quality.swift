@@ -193,7 +193,7 @@ struct MediaFormat: Codable, Equatable, Sendable {
         size = number("filesize").map { Int64(limiting: $0) }
         estimatedSize = number("filesize_approx").map { Int64(limiting: $0) }
         note = j["format_note"] as? String
-        if let range = j["dynamic_range"] as? String { isHDR = range != "SDR" }
+        if let range = j["dynamic_range"] as? String { isHDR = range.uppercased() != "SDR" }
         language = j["language"] as? String
         languagePreference = number("language_preference").map { Int(limiting: $0) } ?? -1
         channels = number("audio_channels").map { Int(limiting: $0) }

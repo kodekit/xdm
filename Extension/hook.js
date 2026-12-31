@@ -1,6 +1,6 @@
-// Runs inside the page. Some players fetch their playlist from an address that gives nothing away, or put it
-// together in the page itself. This looks at the first characters of what the page reads and mentions playlists
-// to content.js. It changes nothing the page can see and sends nothing anywhere.
+// Runs inside the page. Some players fetch their playlist from an address that gives nothing away, put it together in the
+// page itself, or get it in the middle of an answer of the site, as JSON or as a script that calls the page (JSONP). This looks
+// at what the page reads and mentions playlists to content.js. It changes nothing the page can see and sends nothing anywhere.
 (() => {
   const MARK = '#EXTM3U';
   const kept = new Map(); // address -> text, in case it only works once
@@ -45,6 +45,40 @@
     return 'data:application/vnd.apple.mpegurl;base64,' + btoa(bytes);
   }
 
+  // Playlists named or written out in an answer of the site. The answer may be about other videos too, so these are only hints.
+
+  const ADDRESS = /^[^\s<>"{}]{1,4000}\.m3u8(?:[?#][^\s<>"{}]*)?$/i, SUBTITLES = /\.(?:web)?(?:vtt|srt)\.m3u8/i;
+
+  function search(answer, base) {
+    let left = 20_000;
+    const whole = new Set(), partial = new Map(), texts = []; // partial: folder -> names in it
+    const folderIn = value => Object.values(value).find(v => typeof v === 'string' && /^https?:\/\/[^\s?#]+\/$/.test(v));
+    /** Where the pieces of a playlist lie that is written out: named next to it, or a little below that. */
+    const folderNear = (value, depth = 0) => folderIn(value) ?? (depth < 3 ? Object.values(value).map(v => v && typeof v === 'object' && folderNear(v, depth + 1)).find(Boolean) : null);
+    (function walk(value, folder, depth, parent) {
+      if (left-- < 0 || depth > 12) return;
+      if (typeof value === 'string') {
+        if (value.startsWith(MARK)) texts.push(inline(value, folder ?? folderNear(parent) ?? base));
+        else if (value.length < 4000 && ADDRESS.test(value) && !SUBTITLES.test(value)) {
+          if (/^(https?:)?\/\//i.test(value)) whole.add(new URL(value, base).href);
+          else if (folder) partial.set(folder, [...partial.get(folder) ?? [], value]);
+        }
+      } else if (value && typeof value === 'object') {
+        // Some sites name the folder and the file apart.
+        const own = folderIn(value);
+        for (const item of Array.isArray(value) ? value : Object.values(value)) walk(item, own ?? folder, depth + 1, value);
+      }
+    })(answer, null, 0, {});
+    const names = new Set(); // the same file on several servers is one
+    for (const [folder, files] of partial) {
+      for (const file of files) if (!names.has(file) && !files.some(f => f !== file && f.startsWith(file))) { names.add(file); whole.add(new URL(file, folder).href); }
+    }
+    for (const url of [...texts.slice(0, 3), ...[...whole].slice(0, 7)]) if (!kept.has(url)) tell({ url, isHint: true });
+  }
+
+  const mayName = text => text.length < 5_000_000 && /\.m3u8|#EXTM3U/i.test(text);
+  function searchText(url, text) { if (/^\s*[[{]/.test(text) && mayName(text)) search(JSON.parse(text), url || document.baseURI); }
+
   // content.js asks for the text if the address has stopped working.
   document.addEventListener('xdm-playlist-text', event => {
     const entry = kept.get(event.detail);
@@ -69,7 +103,10 @@
   }
 
   const text = follow(Response.prototype, 'text', (response, result) => {
-    result.then(value => isPlaylist(value) && quietly(report, response.url, value), () => {});
+    result.then(value => quietly(isPlaylist(value) ? report : searchText, response.url, value), () => {});
+  });
+  follow(Response.prototype, 'json', (response, result) => {
+    result.then(value => quietly(search, value, response.url || document.baseURI), () => {});
   });
   follow(Response.prototype, 'arrayBuffer', (response, result) => {
     result.then(value => startsLikeOne(value) && quietly(report, response.url, new TextDecoder().decode(value)), () => {});
@@ -79,12 +116,23 @@
     request.addEventListener('load', () => quietly(() => {
       const { responseURL: url, responseType: type } = request;
       if (type === '' || type === 'text') {
-        if (isPlaylist(request.responseText)) report(url, request.responseText);
+        (isPlaylist(request.responseText) ? report : searchText)(url, request.responseText);
+      } else if (type === 'json') {
+        search(request.response, url);
       } else if (type === 'arraybuffer' && request.response && startsLikeOne(request.response)) {
         report(url, new TextDecoder().decode(request.response));
       }
     }), { once: true });
   });
+
+  // An answer that is a script calls a function of the page, whose name is in the address.
+  new MutationObserver(changes => {
+    for (const { addedNodes } of changes) for (const node of addedNodes) {
+      if (node.nodeName !== 'SCRIPT' || !node.src) continue;
+      const name = /[?&](?:json_?)?(?:callback|cb|jsonp)=([\w$]+)/i.exec(node.src)?.[1], address = node.src;
+      if (name && typeof window[name] === 'function') quietly(() => follow(window, name, (_, result, answer) => search(answer, address)));
+    }
+  }).observe(document, { childList: true, subtree: true });
 
   follow(URL, 'createObjectURL', (_, url, object) => {
     if (!(object instanceof Blob) || object.size > 2_000_000 || !/^$|mpegurl|text|octet/i.test(object.type)) return;
