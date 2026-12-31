@@ -96,7 +96,7 @@ final class ListController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         // The least important column makes room for the name.
-        let isNarrow = view.bounds.width < 720, column = table.tableColumn(withIdentifier: Column.folder.id)
+        let isNarrow = view.bounds.width < 700, column = table.tableColumn(withIdentifier: Column.folder.id)
         if column?.isHidden != isNarrow { column?.isHidden = isNarrow; table.sizeToFit() }
     }
 
@@ -483,6 +483,11 @@ final class Table: NSTableView {
         if !selectedRowIndexes.contains(row) { selectRowIndexes([row], byExtendingSelection: false) }
         return menu
     }
+    /// Lines between downloads, but none in the empty space below them.
+    override func drawGrid(inClipRect clipRect: NSRect) {
+        guard numberOfRows > 0 else { return }
+        super.drawGrid(inClipRect: clipRect.intersection(NSRect(x: clipRect.minX, y: 0, width: clipRect.width, height: rect(ofRow: numberOfRows - 1).maxY)))
+    }
     override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
 }
 
@@ -502,7 +507,7 @@ final class EmptyView: NSStackView {
         hint.font = .systemFont(ofSize: 13)
         hint.alignment = .center
         hint.preferredMaxLayoutWidth = 380
-        buttons.setViews([NSButton(title: "Add Download…", target: nil, action: nil).whenUsed { [weak self] in self?.onAdd() },
+        buttons.setViews([NSButton(title: "New Download…", target: nil, action: nil).whenUsed { [weak self] in self?.onAdd() },
                           NSButton(title: "Set Up Browser…", target: nil, action: nil).whenUsed { [weak self] in self?.onSetUpBrowser() }], in: .center)
         setViews([picture, heading, hint, buttons], in: .center)
         setCustomSpacing(16, after: hint)

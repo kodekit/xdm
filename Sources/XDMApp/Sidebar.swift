@@ -145,12 +145,14 @@ private final class SidebarCell: NSTableCellView {
         for view in [picture, name, badge] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         number.translatesAutoresizingMaskIntoConstraints = false
         badge.addSubview(number)
+        let snug = badge.widthAnchor.constraint(equalToConstant: 24)
+        snug.priority = .defaultHigh
         NSLayoutConstraint.activate([
             picture.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 20), picture.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 38), name.centerYAnchor.constraint(equalTo: centerYAnchor),
             name.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -4),
             badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), badge.centerYAnchor.constraint(equalTo: centerYAnchor), badge.heightAnchor.constraint(equalToConstant: 19),
-            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 24), badge.widthAnchor.constraint(greaterThanOrEqualTo: number.widthAnchor, constant: 12),
+            badge.widthAnchor.constraint(greaterThanOrEqualToConstant: 24), badge.widthAnchor.constraint(greaterThanOrEqualTo: number.widthAnchor, constant: 12), snug,
             number.centerXAnchor.constraint(equalTo: badge.centerXAnchor), number.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
         ])
         paint()

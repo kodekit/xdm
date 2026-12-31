@@ -1,7 +1,7 @@
 #!/bin/bash
 # Temporary: starts the app with a list and takes pictures.
 cd "$(dirname "$0")/.."; S=$PWD/build/shots; mkdir -p $S; A=$PWD/build/XDM.app/Contents/MacOS/XDM
-export XDM_HOME=/tmp/xh; node dev/seed.js /tmp/xh "$HOME/Downloads" & NODE=$!; sleep 1
+export XDM_HOME=/tmp/xh; node dev/seed.js /tmp/xh "$HOME/Downloads" & NODE=$!; until [ -s /tmp/xh/settings.json ]; do sleep 0.5; done; sleep 0.5
 "$A" > /tmp/app.log 2>&1 & sleep 8
 swiftc -o /tmp/win dev/win.swift
 shot() { /tmp/win | tee -a /tmp/win.log; ID=$(/tmp/win | head -1 | cut -d' ' -f1); screencapture -x -o -l$ID $S/$1.png; echo "shot $1 $ID"; }

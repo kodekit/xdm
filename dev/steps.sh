@@ -1,3 +1,4 @@
+osascript -e 'tell application "System Events" to key code 125' ; sleep 12; shot 02b-graph
 key 2 "command down"; shot 03-videos
 key 3 "command down"; shot 04-galleries
 key 4 "command down"; shot 05-scheduler
@@ -6,5 +7,6 @@ key 6 "command down"; shot 07-settings
 key 1 "command down"
 key b "command down"; shot 08-batch; osascript -e 'tell application "System Events" to key code 53'; sleep 1
 key g "command down"; osascript -e 'tell application "System Events" to keystroke "http://127.0.0.1:8099/page"' -e 'tell application "System Events" to key code 36'; sleep 2; shot 09-grabber; osascript -e 'tell application "System Events" to keystroke "w" using command down'; sleep 1
-osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 3; shot 10-dark
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'; sleep 3; shot 10-dark; mem dark
+osascript -e 'tell application "System Events" to tell process "XDM" to set size of window 1 to {900, 600}'; sleep 2; shot 11-small
 

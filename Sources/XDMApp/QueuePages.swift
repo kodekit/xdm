@@ -140,13 +140,9 @@ final class QueuesPane: Pane, NSTableViewDataSource, NSTableViewDelegate, NSText
         let entry = rows[row], id = entry.queue.id, model = model
         switch tableColumn?.identifier.rawValue {
         case "name":
-            let cell = NSTableCellView(), name = NSTextField(string: entry.queue.name)
+            let name = NSTextField(string: entry.queue.name)
             (name.isBordered, name.drawsBackground, name.isEditable, name.delegate, name.identifier) = (false, false, id != DownloadQueue.main.id, self, .init(id.uuidString))
-            name.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(name)
-            cell.textField = name
-            NSLayoutConstraint.activate([name.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), name.trailingAnchor.constraint(equalTo: cell.trailingAnchor), name.centerYAnchor.constraint(equalTo: cell.centerYAnchor)])
-            return cell
+            return cell(name)
         case "limit":
             let menu = choice([("No limit", 0)] + [1, 2, 3, 4, 5, 6, 8, 10].map { ("\($0)", $0) }, entry.queue.maximumActive) { n in
                 model.change { settings in if let i = settings.queues.firstIndex(where: { $0.id == id }) { settings.queues[i].maximumActive = n } }
@@ -163,14 +159,7 @@ final class QueuesPane: Pane, NSTableViewDataSource, NSTableViewDelegate, NSText
         default: return plain("\(entry.paused)")
         }
     }
-    private func plain(_ text: String) -> NSView {
-        let cell = NSTableCellView(), field = label(text, size: 12.5, isNumber: true)
-        field.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(field)
-        cell.textField = field
-        NSLayoutConstraint.activate([field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), field.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor), field.centerYAnchor.constraint(equalTo: cell.centerYAnchor)])
-        return cell
-    }
+    private func plain(_ text: String) -> NSView { cell(label(text, size: 12.5, isNumber: true)) }
 
     func controlTextDidEndEditing(_ notification: Notification) {
         guard let field = notification.object as? NSTextField, let id = field.identifier.flatMap({ UUID(uuidString: $0.rawValue) }) else { return }

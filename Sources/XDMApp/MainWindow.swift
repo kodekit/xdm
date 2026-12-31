@@ -28,7 +28,7 @@ final class MainWindow: NSWindowController {
     private lazy var scheduler = SchedulerPane()
     private lazy var queues = QueuesPane()
     private lazy var settings = SettingsPage()
-    private var other: NSViewController?
+    private var other: NSViewController?, holder: NSView?
     private(set) var page = Page.downloads
 
     private var tools: [(button: FlatButton, action: Selector)] = []
@@ -37,7 +37,7 @@ final class MainWindow: NSWindowController {
 
     init(list: ListController) {
         self.list = list
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: true)
         super.init(window: window)
         window.title = "XDM"
         (window.titlebarAppearsTransparent, window.titleVisibility) = (true, .hidden)
@@ -46,7 +46,7 @@ final class MainWindow: NSWindowController {
         window.minSize = NSSize(width: 860, height: 520)
         window.contentViewController = Host(list) { [weak self] in self?.arrange() }
         build(in: window.contentView!)
-        window.setContentSize(NSSize(width: 1240, height: 780))
+        window.setContentSize(NSSize(width: 1280, height: 780))
         window.center()
         window.setFrameAutosaveName("Main4")
         window.initialFirstResponder = list.table
@@ -103,7 +103,7 @@ final class MainWindow: NSWindowController {
             columns.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 12), columns.leadingAnchor.constraint(equalTo: top.leadingAnchor), columns.trailingAnchor.constraint(equalTo: top.trailingAnchor),
             columns.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -4),
             bottom.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 6), bottom.trailingAnchor.constraint(equalTo: top.trailingAnchor), bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4), bottom.heightAnchor.constraint(equalToConstant: 28),
-            sidebarCard.widthAnchor.constraint(equalToConstant: 206), sidebarCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
+            sidebarCard.widthAnchor.constraint(equalToConstant: 200), sidebarCard.heightAnchor.constraint(equalTo: columns.heightAnchor),
             middle.heightAnchor.constraint(equalTo: columns.heightAnchor), centre.widthAnchor.constraint(equalTo: middle.widthAnchor), tabs.widthAnchor.constraint(equalTo: middle.widthAnchor),
         ])
     }
@@ -255,12 +255,15 @@ final class MainWindow: NSWindowController {
         case .settings: controller = settings
         }
         if controller !== other {
-            other?.view.superview?.superview?.superview?.removeFromSuperview()
+            holder?.removeFromSuperview()
+            holder = nil
             other?.removeFromParent()
             other = controller
             if let controller {
                 window?.contentViewController?.addChild(controller)
-                centre.fill(with: PageCard(controller.view))
+                let card = PageCard(controller.view)
+                centre.fill(with: card)
+                holder = card
             }
         }
         list.view.isHidden = controller != nil
@@ -300,7 +303,7 @@ final class MainWindow: NSWindowController {
         if sidebarCard.isHidden == hasSidebar { sidebarCard.isHidden = !hasSidebar }
         if hasDetails, inspector.superview == nil {
             columns.addArrangedSubview(inspector)
-            NSLayoutConstraint.activate([inspector.widthAnchor.constraint(equalToConstant: 292), inspector.heightAnchor.constraint(equalTo: columns.heightAnchor)])
+            NSLayoutConstraint.activate([inspector.widthAnchor.constraint(equalToConstant: 284), inspector.heightAnchor.constraint(equalTo: columns.heightAnchor)])
         }
         if hasDetails || inspector.superview != nil, inspector.isHidden == hasDetails { inspector.isHidden = !hasDetails }
         if hasActivity, activity.superview == nil {

@@ -131,7 +131,7 @@ final class GrabWindow: NSWindowController, NSTableViewDataSource, NSTableViewDe
             let field = label(tableColumn?.identifier.rawValue == "name" ? entry.name : entry.url.host ?? "", size: 12.5, color: tableColumn?.identifier.rawValue == "name" ? .labelColor : .secondaryLabelColor)
             field.lineBreakMode = .byTruncatingMiddle
             field.toolTip = entry.url.absoluteString
-            return field
+            return cell(field)
         }
         let box = NSButton(checkboxWithTitle: "", target: nil, action: nil)
         box.state = chosen.contains(entry.url) ? .on : .off

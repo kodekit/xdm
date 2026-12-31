@@ -135,7 +135,7 @@ private final class Graph: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let top = Self.ceiling(Double(values.max() ?? 0) * 1.05), area = NSRect(x: 66, y: 7, width: bounds.width - 68, height: bounds.height - 15)
+        let top = Self.ceiling(max(1e6, Double(values.max() ?? 0) * 1.05)), area = NSRect(x: 66, y: 7, width: bounds.width - 68, height: bounds.height - 15)
         guard area.width > 20, area.height > 20 else { return }
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
         let grid = NSBezierPath()

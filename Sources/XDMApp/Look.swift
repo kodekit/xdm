@@ -55,8 +55,7 @@ final class Backdrop: NSVisualEffectView {
         (material, blendingMode, state) = (.underWindowBackground, .behindWindow, .followsWindowActiveState)
         let tint = Tint()
         tint.wantsLayer = true
-        tint.autoresizingMask = [.width, .height]
-        addSubview(tint)
+        fill(with: tint)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 }
@@ -79,9 +78,12 @@ class FlatButton: NSButton {
             image = .symbol(symbol, title)
             imagePosition = title.isEmpty ? .imageOnly : .imageLeading
             symbolConfiguration = .init(pointSize: size, weight: .medium)
+            imageHugsTitle = true
         }
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+    /// Otherwise the shape of the picture would move the button.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -182,6 +184,17 @@ func label(_ text: String = "", size: CGFloat = 13, weight: NSFont.Weight = .reg
 extension NSTextField {
     /// Writes only what is different, because everything that is written is drawn again.
     func show(_ text: String) { if stringValue != text { stringValue = text } }
+}
+
+/// A cell with one line of text in the middle.
+@MainActor
+func cell(_ field: NSTextField) -> NSTableCellView {
+    let cell = NSTableCellView()
+    field.translatesAutoresizingMaskIntoConstraints = false
+    cell.addSubview(field)
+    cell.textField = field
+    NSLayoutConstraint.activate([field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4), field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2), field.centerYAnchor.constraint(equalTo: cell.centerYAnchor)])
+    return cell
 }
 
 /// Counts from the top, like the lists inside.
