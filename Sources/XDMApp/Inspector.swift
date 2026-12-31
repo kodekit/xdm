@@ -73,7 +73,7 @@ final class Inspector: Card {
             let value = label(size: 12, isNumber: true)
             value.isSelectable = true
             if ["Link", "Save To"].contains(fact) { value.lineBreakMode = .byTruncatingMiddle }
-            if fact == "Status" { (value.lineBreakMode, value.maximumNumberOfLines, value.cell?.wraps) = (.byWordWrapping, 5, true); value.preferredMaxLayoutWidth = 165 }
+            if fact == "Status" { value.cell?.wraps = true; (value.lineBreakMode, value.maximumNumberOfLines, value.preferredMaxLayoutWidth) = (.byWordWrapping, 5, 165) }
             values[fact] = value
             var content: NSView = value
             if fact == "Link" { content = line(value, "doc.on.doc", "Copy the link") { [weak self] in self?.list.copy(nil) } }
