@@ -47,9 +47,9 @@ Not goals: getting around copy protection, sign-ins or robot checks.
 ## How a video gets from the page to the disk
 
 1. A video starts to play, or the pointer rests on it. `content.js` shows the button.
-2. Half a second later `background.js` asks the app what there is: for the address of the post the video belongs to on a site
+2. A moment later `background.js` asks the app what there is: for the address of the post the video belongs to on a site
    yt-dlp knows, elsewhere for the video's own address or the streams the tab has loaded. One such question at a time, the
-   latest first, and none that starts a tool on a site nobody knows. When the answer is there, the button names the best quality.
+   latest first, and none that starts a tool on a site nobody knows.
 3. A click asks the same again, and the app answers from memory.
 4. Menu rows are labels only; the page never learns addresses or cookies.
 5. The choice goes back with the lookup's token. The download starts without a second lookup.

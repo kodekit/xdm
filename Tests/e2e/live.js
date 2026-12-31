@@ -2,7 +2,7 @@
 //
 //   XDM_YTDLP=… node Tests/e2e/live.js <name> <address> <label of the quality to pick> [selector of the video or photo]
 //
-// With REST=1 the pointer rests on the video first, until the button names the best quality. TOOL=yt-dlp opens that tab of the menu.
+// With REST=1 the pointer rests on the video first, for a while, so that the list is ready. TOOL=yt-dlp opens that tab of the menu.
 const fs = require('fs'), path = require('path'), os = require('os');
 const { root, sleep, until, launch, startApp, ask, find, rows, click, openMenu } = require('./browser.js');
 
@@ -33,12 +33,8 @@ async function main() {
     await video.scrollIntoViewIfNeeded();
     const box = await video.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
-    let moves = 0; // a pointer that does not move lets the button disappear
-    const { text } = await until('a named quality', async () => {
-      await page.mouse.move(box.x + box.width / 2 + ++moves % 5, box.y + box.height / 2);
-      return find(page, 'pill', '·', 400).catch(() => null);
-    }, 45_000);
-    console.log(`${name}: the button says "${text}" after ${Date.now() - before} ms`);
+    // A pointer that does not move lets the button disappear.
+    for (let moves = 0; Date.now() - before < 8000; moves++) { await page.mouse.move(box.x + box.width / 2 + moves % 5, box.y + box.height / 2); await sleep(300); }
     if (shots) await page.screenshot({ path: path.join(shots, `live-${name}-button.png`) });
   }
   step = 'find the button';

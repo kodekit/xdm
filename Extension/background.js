@@ -12,7 +12,7 @@ const TOOLS = ['yt-dlp', 'gallery-dl'];
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (message.type === 'playlist' && sender.tab && typeof message.url === 'string') noticed(sender.tab.id, sender.documentId, message);
   if (message.type === 'ahead' && sender.tab) {
-    lookAhead(message, sender).then(reply, () => reply(null));
+    lookAhead(message, sender).then(() => reply(null), () => reply(null));
     return true;
   }
 });
@@ -110,42 +110,38 @@ const pageTitle = tab => (tab.title ?? '').replace(/^\(\d+\+?\)\s*/, '').trim() 
 
 const ahead = { asked: new Map(), waiting: [], isBusy: false, pausedUntil: 0 };
 
-/** Resolves with the name of the best quality, or null. */
 async function lookAhead(query, sender) {
   const { ahead: isOn = true } = await chrome.storage.local.get('ahead');
-  if (!isOn || sender.tab.incognito || Date.now() < ahead.pausedUntil) return null;
+  if (!isOn || sender.tab.incognito || Date.now() < ahead.pausedUntil) return;
   query.tool = query.link ? 'yt-dlp' : null;
   const { tab, candidates } = await videosMeant(query, sender);
   // On sites nobody knows, a tool only starts once the pointer is on the button.
-  if (!query.link && !query.isClose && candidates.some(c => c.kind === 'page')) return null;
+  if (!query.link && !query.isClose && candidates.some(c => c.kind === 'page')) return;
   const key = candidates.map(c => c.request.url).join(' '), before = ahead.asked.get(key);
-  if (before && before.until > Date.now()) return before.answer;
-  const answer = inTurn(async () => {
-    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { quiet: true }).catch(error => ({ error }))));
-    if (looked.some(c => ['unavailable', 'missing', 'closed'].includes(c.error?.kind))) {
-      ahead.pausedUntil = Date.now() + 30_000;
-      return undefined;
-    }
-    const best = arrange(looked.filter(c => c.reply), query)[0];
-    return best ? describe(best).rows.find(r => !r.isSound)?.label ?? null : null;
-  }).then(label => { if (label === undefined) ahead.asked.delete(key); return label ?? null; });
-  ahead.asked.set(key, { until: Date.now() + 9 * 60_000, answer });
+  if (before && before.until > Date.now()) return;
+  ahead.asked.set(key, { until: Date.now() + 9 * 60_000 });
   if (ahead.asked.size > 200) ahead.asked.delete(ahead.asked.keys().next().value);
-  return answer;
+  const isDone = await inTurn(async () => {
+    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { quiet: true }).catch(error => ({ error }))));
+    const isAway = looked.some(c => ['unavailable', 'missing', 'closed'].includes(c.error?.kind));
+    if (isAway) ahead.pausedUntil = Date.now() + 30_000;
+    return !isAway;
+  });
+  if (!isDone) ahead.asked.delete(key);
 }
 
 /** One after the other, the latest first. What had to wait for long is no longer looked at by anyone. */
 function inTurn(work) {
   return new Promise(resolve => {
     ahead.waiting.push({ work, resolve });
-    if (ahead.waiting.length > 3) ahead.waiting.shift().resolve(undefined);
+    if (ahead.waiting.length > 3) ahead.waiting.shift().resolve(false);
     if (!ahead.isBusy) workOff();
   });
 }
 
 async function workOff() {
   ahead.isBusy = true;
-  for (let next; next = ahead.waiting.pop();) next.resolve(await next.work().catch(() => null));
+  for (let next; next = ahead.waiting.pop();) next.resolve(await next.work().catch(() => true));
   ahead.isBusy = false;
 }
 

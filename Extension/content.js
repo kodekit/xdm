@@ -96,7 +96,7 @@
     host.style.cssText = 'all: initial !important; color-scheme: light dark !important; position: fixed !important; z-index: 2147483647 !important; display: none !important;';
     const root = host.attachShadow({ mode: 'closed' });
     XDMMenu.styleFor(root, `
-      .pill { display: flex; align-items: center; gap: 7px; margin-left: auto; padding: 6px 11px 6px 9px; border: 0; border-radius: 8px; cursor: pointer;
+      .pill { display: flex; align-items: center; justify-content: center; gap: 7px; box-sizing: border-box; width: 112px; margin-left: auto; padding: 6px 0; white-space: nowrap; border: 0; border-radius: 8px; cursor: pointer;
         background: rgb(22 24 29 / .88); color: #fff; font: 600 13px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; box-shadow: 0 1px 6px rgb(0 0 0 / .35); }
       .pill:hover, .pill:focus-visible { background: #2f6fed; outline: none; }
       .pill svg { width: 15px; height: 15px; flex: none; }
@@ -134,7 +134,7 @@
     if (video !== target || address !== prepared.address) {
       ui.label.textContent = nameOf(target);
       clearTimeout(prepared.timer);
-      prepared = { address, timer: setTimeout(prepare, 400) };
+      prepared = { address, timer: setTimeout(prepare, 200) };
     }
     video = target;
     style('display', 'block');
@@ -143,18 +143,16 @@
     if (duration) hideSoon(duration); else clearTimeout(hideTimer);
   }
 
-  // While someone still looks at the video, the app finds out what there is to choose from. The button then names the best.
+  // While someone still looks at the video, the app finds out what there is to choose from, so that a click shows it at once.
 
   let prepared = {};
   function prepare(isClose = false) {
-    const target = video, { address } = prepared;
+    const target = video;
     // Sites with photos soon refuse to answer if they are asked too often, so for those only a click counts.
     if (!target || isPhoto(target) || !settings.ahead || document.hidden || !chrome.runtime?.id) return;
     const query = describe(target);
     if (query.isProtected) return;
-    chrome.runtime.sendMessage({ type: 'ahead', ...query, isClose }).then(best => {
-      if (best && video === target && address === prepared.address && !menu) { ui.label.textContent = `Download · ${best}`; place(); }
-    }, () => {});
+    chrome.runtime.sendMessage({ type: 'ahead', ...query, isClose }).catch(() => {});
   }
 
   function place() {
@@ -186,7 +184,7 @@
 
   function openMenu() {
     const query = describe(video);
-    ui.label.textContent = nameOf(video); // the list says it better
+    ui.label.textContent = nameOf(video);
     ui.pill.setAttribute('aria-expanded', 'true');
     if (query.isProtected) {
       menu = { element: make('div', 'menu', make('div', 'note', 'This video is protected (DRM) and cannot be downloaded.')), close() {} };

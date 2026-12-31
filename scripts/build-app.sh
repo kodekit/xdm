@@ -20,6 +20,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/Licenses"
 cp "$BIN/XDMApp" "$APP/Contents/MacOS/XDM"
 cp "$BIN/xdm" "$BIN/xdm-host" "$BIN/xdm-js" vendor/ffmpeg/ffmpeg vendor/ffmpeg/ffprobe "$APP/Contents/Helpers/"
+ln -s xdm-js "$APP/Contents/Helpers/phantomjs" # what yt-dlp calls for a few sites, see Sources/xdm-js/Phantom.swift
 cp -R Extension "$APP/Contents/Resources/Extension"
 cp vendor/ffmpeg/LICENSE-*.txt "$APP/Contents/Resources/Licenses/"
 sed "s/@VERSION@/$VERSION/" Support/Info.plist > "$APP/Contents/Info.plist"

@@ -187,7 +187,6 @@ enum YTDLP {
         if has("timed out", "failed to resolve", "getaddrinfo", "network is unreachable", "connection refused", "connection reset") {
             return XDMError(.network, "The site could not be reached. \(message)")
         }
-        if has("phantomjs") { return XDMError(.unsupported, "This site only works with PhantomJS, a browser that is no longer maintained. XDM does not use it.") }
         if has("unable to extract", "nsig", "signature") {
             return XDMError(.extractor, "The site has changed and yt-dlp needs an update to read it. (\(message))")
         }

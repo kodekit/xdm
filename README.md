@@ -51,8 +51,8 @@ After an update of XDM, click the round arrow on XDM's card in `chrome://extensi
 
 ## Use
 
-Move the pointer over a video, click **Download**, pick a quality. When the button names one, such as *Download · 1080p*, the
-list is ready. *Original formats* at the end shows every track the site has, each as it is.
+Move the pointer over a video, click **Download**, pick a quality. XDM looks them up while the pointer rests on the
+video, so the list is usually ready. *Original formats* at the end shows every track the site has, each as it is.
 
 On sites with photos, move the pointer over one and click **Photos**. The list has every file of the post, and *All files* at the
 top puts them into a folder. For everything on a page, such as a profile or a search, open that page and click XDM in the toolbar.
@@ -128,7 +128,6 @@ kept.
 ## What it does not do
 
 - Copy-protected streams (Netflix, Spotify, Disney+ and so on). They are recognised and refused.
-- A few sites, such as iq.com, for which yt-dlp needs PhantomJS. That browser has not been maintained since 2018.
 - One picture out of a page with many posts, if you gave gallery-dl options of your own in *Settings*: it counts per post and may
   bring another one. Without such options XDM fetches the picture itself, and it is always the right one.
 - Sites that insist on a robot check. YouTube does so in some networks. Signing in to YouTube in the browser usually helps.

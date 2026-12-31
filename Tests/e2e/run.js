@@ -312,9 +312,13 @@ const tests = {
       const box = await p.locator('video').boundingBox();
       await p.mouse.move(box.x + 100, box.y + 100);
       await p.mouse.move(box.x + 140, box.y + 120, { steps: 4 });
-      await find(p, 'pill', '1080p60');
+      const { left, right } = await find(p, 'pill', 'Download');
+      await until('the look-ahead', () => lookedUp().at(-1) === 'https://www.youtube.com/watch?v=AHEADvideo1');
+      await sleep(1500);
+      const later = await find(p, 'pill');
+      assert.deepEqual([later.text.trim(), later.left, later.right], ['Download', left, right], 'the button never changes');
+      assert.equal(Math.round(right - left), 112);
       await shot(p, 'button-ready');
-      assert.equal(lookedUp().at(-1), 'https://www.youtube.com/watch?v=AHEADvideo1');
       const start = Date.now();
       await openMenu(p);
       await find(p, 'row', '720p');
@@ -329,7 +333,8 @@ const tests = {
       await sleep(300);
       await q.mouse.move(200, 200);
       await q.mouse.move(240, 220, { steps: 4 });
-      await find(q, 'pill', '1080p');
+      await find(q, 'pill');
+      await sleep(900);
       assert.equal(lookedUp().length, count);
       await background.evaluate(() => chrome.storage.local.set({ ahead: false }));
       const r = await open('https://www.youtube.com/watch?v=NEVERvideo1', video(`src="${base}/media/clip.mp4"`));
@@ -445,6 +450,33 @@ const tests = {
     await find(p, 'row', '1080p');
     assert.match(lookedUp().at(-1), /broken/);
   },
+  /** What yt-dlp asks of PhantomJS for iq.com and pages that set a cookie by script first. In the app `xdm-js` answers. */
+  async 'scripts that expect a browser'() {
+    const own = path.join(bin, 'phantomjs'), folder = fs.mkdtempSync(path.join(os.tmpdir(), 'phantom-')), file = name => path.join(folder, 'tmp-' + name);
+    const program = fs.existsSync(own) ? own : path.join(root, 'Tests/phantom.js');
+    const run = (html, code) => {
+      fs.writeFileSync(file('html'), html);
+      fs.writeFileSync(file('cookies'), '[{"name": "lang", "value": "en", "domain": ".iq.com"}]');
+      fs.writeFileSync(file('script'), `var page = require('webpage').create(), fs = require('fs');
+        JSON.parse(fs.read("${file('cookies')}", { mode: 'r' })).forEach(function (x) { phantom.addCookie(x); });
+        page.settings.userAgent = "Mozilla/5.0 Test";
+        page.onLoadStarted = function () { page.evaluate(function () { delete window._phantom; }); };
+        var saveAndExit = function () { fs.write("${file('cookies')}", JSON.stringify(phantom.cookies), { mode: 'w' }); phantom.exit(); };
+        page.onLoadFinished = function (status) {
+          if (page.url === "") page.setContent(fs.read("${file('html')}", { mode: 'r' }), "https://www.iq.com/play/x?y=1");
+          else { ${code}; saveAndExit(); }
+        };
+        page.open("");`);
+      return execFileSync(program, ['--ssl-protocol=any', file('script')], { encoding: 'utf8', stdio: 'pipe', timeout: 20_000 }).trim();
+    };
+    assert.equal(execFileSync(program, ['-v'], { encoding: 'utf8' }).trim(), '2.1.1');
+    assert.equal(run('<!DOCTYPE html>', `console.log(page.evaluate(function (n) { return [navigator.userAgent, document.cookie, location.hostname, btoa('ab'), atob('YWI='), n, typeof fs, typeof require, Object.keys(navigator).length].join('|'); }, 7))`),
+      'Mozilla/5.0 Test|lang=en|www.iq.com|YWI=|ab|7|undefined|undefined|0');
+    run(`<script type="text/javascript">function go() { document.cookie = "KEY=" + 6 * 7 + "; path=/"; document.location.reload(true); }</script><body onload="go()">`, '');
+    assert.equal(JSON.parse(fs.readFileSync(file('cookies'), 'utf8')).find(c => c.name === 'KEY').value, '42');
+    assert.throws(() => run('', `console.log(page.evaluate(function () { return missing.thing; }))`), /missing/);
+    assert.throws(() => run('', `fs.read("/etc/hosts", { mode: 'r' })`.replace('/etc/hosts', fs.existsSync(own) ? '/etc/hosts' : '/nowhere')));
+  },
   async 'addresses of videos on many sites'(open) {
     const near = href => `<div><a href="/someone">x</a><div>VIDEO</div><a href="${href}">1h</a></div><div><a href="/other/status/99">y</a></div>`;
     const cases = [
@@ -459,6 +491,7 @@ const tests = {
       ['https://www.facebook.com/', '<div data-video-id="123"><div>VIDEO</div></div>', 'https://www.facebook.com/watch/?v=123'],
       ['https://www.facebook.com/somepage', near('/somepage/videos/456/'), 'https://www.facebook.com/somepage/videos/456/'],
       ['https://www.facebook.com/share/r/AbC1/', 'VIDEO', 'https://www.facebook.com/share/r/AbC1/'],
+      ['https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us', 'VIDEO', 'https://www.iq.com/play/some-show-episode-1-abc123?lang=en_us'],
       ['https://x.com/home', near('/someone/status/42/analytics'), 'https://x.com/someone/status/42'],
       ['https://x.com/someone/status/43/video/1', 'VIDEO', 'https://x.com/someone/status/43/video/1'],
       ['https://www.tiktok.com/foryou', '<div id="xgwrapper-0-7234567"><div>VIDEO</div></div>', 'https://www.tiktok.com/@/video/7234567'],

@@ -189,7 +189,7 @@ final class BridgeTests: XCTestCase {
         defer { before.map { _ = setenv("XDM_GALLERYDL", $0, 1) } }
         XCTAssertEqual(try ask(ahead).error, .init(kind: "missingTool", message: "gallery-dl is not installed yet."))
         ahead.tool = nil
-        fake.answer("echo 'ERROR: [iq.com] x: PhantomJS not found, Please download it from https://phantomjs.org/download.html' >&2; exit 1")
+        fake.answer("echo 'ERROR: Unsupported URL: http://x/' >&2; exit 1")
         XCTAssertEqual(try ask(ahead).error?.kind, "unsupported")
         XCTAssertEqual(fake.calls.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: Paths.tools.path))
