@@ -1,0 +1,26 @@
+name: Measure (to be removed)
+on: { push: { branches: ['claude/project-thread-8j3yoi'] } }
+permissions: { contents: read }
+jobs:
+  iq:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          pip install -q 'yt-dlp[default,curl-cffi]'; mkdir -p shim real out; ln -s $PWD/Tests/phantom.js shim/phantomjs
+          curl -sL https://github.com/Medium/phantomjs/releases/download/v2.1.1/phantomjs-2.1.1-linux-x86_64.tar.bz2 | tar xj -C real --strip-components=2 --wildcards '*/bin/phantomjs'; ls -la real shim
+          export OPENSSL_CONF=/dev/null
+          curl -s https://www.iq.com/ -o out/home.html; grep -oE '/play/[A-Za-z0-9%-]+' out/home.html | sort -u | head -5 | tee out/links
+          for u in https://www.iq.com/play/one-piece-episode-1000-1ma1i6ferf4 $(sed 's|^|https://www.iq.com|' out/links | head -2); do
+            for p in shim real; do echo "=== $p $u"; ( time PATH=$PWD/$p:$PATH yt-dlp -F "$u" 2>&1 | tail -25 ) 2>&1 | cut -c1-300; done; done
+          python - <<'P'
+          import yt_dlp
+          from yt_dlp.extractor.iqiyi import IqIE
+          ie=IqIE(yt_dlp.YoutubeDL({})); u='https://www.iq.com/play/one-piece-episode-1000-1ma1i6ferf4'
+          w=ie._download_webpage(u,'x'); open('out/cmd5x.js','w').write(ie._extract_cmd5x_function(w,'x'))
+          P
+        shell: bash {0}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: iq, path: out }
