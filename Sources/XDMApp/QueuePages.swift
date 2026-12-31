@@ -84,7 +84,7 @@ final class QueuesPane: Pane, NSTableViewDataSource, NSTableViewDelegate, NSText
     private struct Row: Equatable { var queue: DownloadQueue, running = 0, waiting = 0, paused = 0 }
 
     override func build() {
-        for (id, title, width) in [("name", "Queue", 130), ("running", "Running", 60), ("waiting", "Queued", 60), ("paused", "Paused", 60), ("limit", "At Once", 90), ("hours", "Hours", 160)] as [(String, String, CGFloat)] {
+        for (id, title, width) in [("name", "Queue", 130), ("running", "Running", 60), ("waiting", "Queued", 60), ("paused", "Stopped", 60), ("limit", "At Once", 90), ("hours", "Hours", 160)] as [(String, String, CGFloat)] {
             let column = NSTableColumn(identifier: .init(id))
             (column.title, column.width) = (title, width)
             table.addTableColumn(column)

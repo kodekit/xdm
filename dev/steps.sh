@@ -1,6 +1,6 @@
 P=$(pgrep -f 'XDM --window')
-press() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $P) to click (first UI element of entire contents of window 1 whose description is \"$1\" or name is \"$1\")" 2>&1 | cut -c1-200; sleep 1; }
-press Segments; shot 12-segments; press Log; press Connections; shot 13-log; press Statistics; press Details; shot 14-statistics; press Speed
+press() { osascript -l JavaScript -e "ObjC.import('CoreGraphics'); for (const t of [1, 2]) { \$.CGEventPost(0, \$.CGEventCreateMouseEvent(null, t, {x: $1, y: $2}, 0)); delay(0.05) }" 2>&1; sleep 1.5; }
+press 1495 244; press 665 662; shot 12-segments; press 1584 244; press 780 662; shot 13-log; press 1400 244; press 556 662
 osascript -e 'tell application "System Events" to key code 125' ; sleep 12; shot 02b-graph
 key 2 "command down"; shot 03-videos
 key 3 "command down"; shot 04-galleries

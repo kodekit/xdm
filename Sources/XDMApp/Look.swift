@@ -11,6 +11,8 @@ extension NSColor {
     static let card = adaptive(.white.withAlphaComponent(0.62), .white.withAlphaComponent(0.06))
     static let button = adaptive(.white.withAlphaComponent(0.85), .white.withAlphaComponent(0.1))
     static let line = adaptive(.black.withAlphaComponent(0.09), .white.withAlphaComponent(0.1))
+    /// The accent colour as text: lighter on a dark window, where it would be hard to read.
+    static let chosenText = adaptive(.controlAccentColor, .controlAccentColor.blended(withFraction: 0.5, of: .white) ?? .white)
 }
 
 /// A box with the corners and the border that everything here has.
@@ -142,7 +144,7 @@ final class TabBar: Card {
         var isChosen = false {
             didSet {
                 fill = isChosen ? .controlAccentColor.withAlphaComponent(0.13) : nil
-                contentTintColor = isChosen ? .controlAccentColor : .labelColor
+                contentTintColor = isChosen ? .chosenText : .labelColor
                 setAccessibilityValue(isChosen)
             }
         }
