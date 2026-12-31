@@ -4,11 +4,14 @@ permissions: { contents: read, actions: read }
 jobs:
   iq:
     runs-on: macos-26-intel
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      - run: |
+          for i in $(seq 60); do S=$(gh api repos/${{ github.repository }}/actions/runs/52903111651 --jq .conclusion); [ "$S" = success ] && exit 0; [ -n "$S" ] && [ "$S" != null ] && exit 1; sleep 20; done; exit 1
+        env: { GH_TOKEN: '${{ github.token }}' }
       - uses: actions/download-artifact@v7
-        with: { name: XDM, path: dl, run-id: 52898805364, github-token: '${{ github.token }}' }
+        with: { name: XDM, path: dl, run-id: 52903111651, github-token: '${{ github.token }}' }
       - run: |
           mkdir -p build; hdiutil attach -nobrowse -mountpoint /tmp/dmg "$(find dl -name '*.dmg' | head -1)"; cp -R /tmp/dmg/XDM.app build/; codesign --verify --deep --strict build/XDM.app
       - name: Pages
@@ -29,6 +32,7 @@ jobs:
           U=https://www.iq.com/play/buy-my-boss-episode-1-x1oxg6tyx4
           $H look "$U" | head -4
           REST=1 AD=1 node Tests/e2e/live.js iq "$U" 360p
+          $XDM_BIN/xdm tools
           REST=1 node Tests/e2e/live.js spring https://video.blender.org/w/8B5QmoLSS3mWJ4fmZZu3Ye 720p
           true
       - uses: actions/upload-artifact@v7

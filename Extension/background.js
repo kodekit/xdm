@@ -88,8 +88,13 @@ async function candidatesFor(query, tab, frame, document) {
   return Promise.all(chosen.map(async s => ({ kind: s.kind, document: s.document, bytes: s.bytes, height: s.height, request: { ...common, url: s.url, isStream: s.kind === 'hls', ...await sent(s) } })));
 }
 
-async function inspect(candidate, tab, { quiet, onProgress } = {}) {
-  const look = async request => ({ ...candidate, request, reply: await ask('look', { ...request, quiet }, undefined, onProgress) });
+async function inspect(candidate, tab, { quiet, opened, onProgress } = {}) {
+  const look = async request => {
+    const key = JSON.stringify([request.url, request.tool ?? null, ...candidate.kind === 'page' ? [] : [request.height ?? null, request.title ?? null]]);
+    const known = await answers.get(key);
+    if (known) return { ...candidate, request, reply: known };
+    return { ...candidate, request, reply: await answers.add(key, ask('look', { ...request, quiet, opened }, undefined, onProgress), quiet) };
+  };
   try {
     return await look(candidate.request);
   } catch (error) {
@@ -100,6 +105,31 @@ async function inspect(candidate, tab, { quiet, onProgress } = {}) {
     return look({ ...candidate.request, url });
   }
 }
+
+/** What the app has said within the last hour, so that a list opens without asking it again. Chrome stops this script now and then,
+ *  hence the copy in its session storage. A click waits for a question that is under way, and asks again if that comes to nothing. */
+const answers = {
+  LIMIT: 60, AGE: 55 * 60_000, running: new Map(),
+  stored: chrome.storage.session.get('answers').then(all => new Map(all.answers ?? []), () => new Map()),
+  async get(key) {
+    const stored = await this.stored, known = stored.get(key);
+    if (known?.until > Date.now()) return known.reply;
+    stored.delete(key);
+    return this.running.get(key)?.catch(() => null) ?? null;
+  },
+  async add(key, question, isQuiet) {
+    if (isQuiet) this.running.set(key, question);
+    try {
+      const reply = await question, stored = await this.stored;
+      stored.delete(key);
+      stored.set(key, { until: Date.now() + this.AGE, reply });
+      while (stored.size > this.LIMIT) stored.delete(stored.keys().next().value);
+      // Long playlists are not worth the space.
+      chrome.storage.session.set({ answers: [...stored].filter(([, a]) => (a.reply.media?.entries.length ?? 0) < 50) }).catch(() => {});
+      return reply;
+    } finally { if (this.running.get(key) === question) this.running.delete(key); }
+  },
+};
 
 const lengthOf = source => source.reply.media?.duration ?? null;
 const near = (a, b) => a !== null && b !== null && Math.abs(a - b) < 1.5;
@@ -114,8 +144,8 @@ function arrange(found, query) {
 
 const pageTitle = tab => (tab.title ?? '').replace(/^\(\d+\+?\)\s*/, '').trim() || undefined;
 
-// Looking ahead: while the pointer rests on a video the app finds out what there is, so that the list is there at once
-// when someone clicks. The app keeps what it learns for some minutes; here is only noted what was asked for already.
+// Looking ahead: as soon as the page of a video is open, or a video plays or has the pointer on it, the app finds out what
+// there is, so that the list is there at once when someone clicks.
 
 const ahead = { asked: new Map(), waiting: [], isBusy: false, pausedUntil: 0 };
 
@@ -123,18 +153,18 @@ async function lookAhead(query, sender) {
   const { ahead: isOn = true } = await chrome.storage.local.get('ahead');
   if (!isOn || sender.tab.incognito || Date.now() < ahead.pausedUntil) return;
   query = behindAd(query, sender);
+  // Only the page itself can say what it is about, not a frame in it.
+  const opened = !!query.link && query.link === XDMSites.ofPage(sender.tab.url) || undefined;
   query.tool = query.link ? 'yt-dlp' : null;
   const { tab, frame, candidates } = await videosMeant(query, sender);
-  // On sites nobody knows, a tool only starts once the pointer is on the button.
-  if (!query.link && !query.isClose && candidates.some(c => c.kind === 'page')) return;
   // The menu also asks what else the site has if the page plays a single file.
-  if (!query.link && query.isClose && candidates.every(c => c.kind === 'file')) candidates.push(...await candidatesFor({ ...query, tool: 'yt-dlp' }, tab, frame, sender.documentId));
+  if (!query.link && candidates.every(c => c.kind === 'file')) candidates.push(...await candidatesFor({ ...query, tool: 'yt-dlp' }, tab, frame, sender.documentId));
   const key = candidates.map(c => c.request.url).join(' '), before = ahead.asked.get(key);
   if (before && before.until > Date.now()) return;
-  ahead.asked.set(key, { until: Date.now() + 9 * 60_000 });
+  ahead.asked.set(key, { until: Date.now() + 50 * 60_000 });
   if (ahead.asked.size > 200) ahead.asked.delete(ahead.asked.keys().next().value);
   const isDone = await inTurn(async () => {
-    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { quiet: true }).catch(error => ({ error }))));
+    const looked = await Promise.all(candidates.map(c => inspect(c, tab.id, { quiet: true, opened }).catch(error => ({ error }))));
     const isAway = looked.some(c => ['unavailable', 'missing', 'closed'].includes(c.error?.kind));
     if (isAway) ahead.pausedUntil = Date.now() + 30_000;
     return !isAway;

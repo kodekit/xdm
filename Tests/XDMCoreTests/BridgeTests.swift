@@ -179,6 +179,17 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(fake.calls.count, 5, "the click finds the answer ready")
     }
 
+    func testLooksAheadWithTheSignInForThePageThatIsOpen() throws {
+        fake.save(FakeTool.lines(["title": "Reel", "duration": 5, "formats": [["format_id": "1", "ext": "mp4", "protocol": "https", "url": "http://127.0.0.1:1/x", "height": 720]]]))
+        fake.answer("[ -n \"$session\" ] && cat \"$D/text\" || { echo 'ERROR: [Instagram] 1: login required' >&2; exit 1; }")
+        var ahead = BridgeRequest(.look, id: 1, url: URL(string: "https://www.instagram.com/reel/1/")!)
+        (ahead.quiet, ahead.opened, ahead.cookies) = (true, true, [CookieRecord(name: "sessionid", value: "1", domain: ".instagram.com")])
+        XCTAssertEqual(try ask(ahead).media?.title, "Reel")
+        (ahead.quiet, ahead.opened) = (nil, nil)
+        XCTAssertEqual(try ask(ahead).media?.title, "Reel")
+        XCTAssertEqual(fake.calls.count, 2, "without and with the sign-in; the click finds the answer ready")
+    }
+
     func testInstallsNothingAhead() async throws {
         web.route("/play") { $1.send(200, "text/html", "<html>") }
         var ahead = BridgeRequest(.look, url: web.url("/play"))

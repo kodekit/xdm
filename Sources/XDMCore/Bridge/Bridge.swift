@@ -38,6 +38,8 @@ public struct BridgeRequest: Codable, Sendable {
     public var size: Int64?
     /// Nobody has asked yet, the browser only wants to be prepared. Nothing is started, installed or signed in to for this.
     public var quiet: Bool?
+    /// With `quiet`: this is the video of the page that is open, for which the site may see the sign-in as it does for the page.
+    public var opened: Bool?
     /// Send word while something is installed that takes a while.
     public var progress: Bool?
     /// Use the sign-in for every request instead of only when the site insists.
@@ -136,6 +138,7 @@ extension DownloadManager {
             case .look:
                 var options = await settings.probing(request.tool)
                 options.isAhead = request.quiet == true
+                options.isOpened = request.opened == true
                 switch try await prober.look(try request.lookup(), options: options) {
                 case .file(let info): reply.file = .init(name: info.filename, bytes: info.total, resumable: info.resumable)
                 case .media(var info):

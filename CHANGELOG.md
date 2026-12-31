@@ -1,5 +1,13 @@
 # Changes
 
+## 3.0.2
+
+- **Changed**: sizes and formats are fetched by themselves as soon as the page of a video is open, or a video plays or has the
+  pointer on it. A click on *Download* shows them at once, and they stay ready for about an hour.
+- **Changed**: this also works for videos that need a sign-in, if the page is about that video, and on sites XDM has no rule for.
+
+After updating, click the round arrow on XDM's card in `chrome://extensions` once.
+
 ## 3.0.1
 
 - **Fixed**: iq.com and the few other sites for which yt-dlp wants PhantomJS. XDM's own small JavaScript helper answers in its
