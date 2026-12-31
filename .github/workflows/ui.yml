@@ -13,6 +13,7 @@ jobs:
           swift build -c release --arch x86_64 > /tmp/build.log 2>&1; R=$?
           grep -E "error:|warning: |Build" /tmp/build.log | sort -u | head -90; exit $R
       - run: sh dev/app.sh | tail -3
+      - run: scripts/vm-icons.sh
       - run: bash dev/shots.sh
         timeout-minutes: 5
       - uses: actions/upload-artifact@v7

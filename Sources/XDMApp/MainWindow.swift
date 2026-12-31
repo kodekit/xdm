@@ -109,8 +109,11 @@ final class MainWindow: NSWindowController {
     }
 
     private func makeTitle() -> NSView {
-        let icon = NSImageView(image: NSApp.applicationIconImage), name = label("XDM", size: 14, weight: .bold)
-        icon.setAccessibilityElement(false)
+        // Drawn here, because asking macOS for the icon of the app waits for a service that may be slow.
+        let icon = Card(.controlAccentColor, radius: 5), arrow = NSImageView(image: .symbol("arrow.down.to.line")), name = label("XDM", size: 14, weight: .bold)
+        (arrow.symbolConfiguration, arrow.contentTintColor) = (.init(pointSize: 11, weight: .bold), .white)
+        arrow.setAccessibilityElement(false)
+        icon.fill(with: arrow, 2)
         NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 20), icon.heightAnchor.constraint(equalToConstant: 20)])
         let title = NSStackView(views: [icon, name])
         title.spacing = 6
